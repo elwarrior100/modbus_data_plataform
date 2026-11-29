@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from silver import gate_results
 from silver.run import GateFailed
 from silver.transform import SilverError
 
@@ -123,9 +124,11 @@ def run_day(lake, day: date, *, target: str = "main", hook=None, keep_branch: bo
     hook("verify")
 
     if report.status == "fail":                  # o hook do lakeFS recusaria de qualquer forma; aqui falha-se cedo e alto
+        gate_results.publish(lake, branch, gate_path, merged=False, ref=branch)    # o dashboard de qualidade (ADR-023)
         raise GateFailed(f"G3 falhou para {day}: {report.summary}. O branch {branch} fica por juntar para autópsia.")
     lake.merge(branch, target, f"gold: {day.isoformat()}")
     hook("merge")
+    gate_results.publish(lake, branch, gate_path, merged=True, ref=lake.resolve(target))  # melhor esforço (ADR-023)
     if not keep_branch:
         lake.delete_branch(branch)
     return DayResult(day.isoformat(), False, report.status, report.rows, result.rows, inputs["silver_commit"])

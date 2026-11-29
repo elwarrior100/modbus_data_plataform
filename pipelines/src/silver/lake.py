@@ -34,6 +34,13 @@ class Lake:
     def list(self, ref: str, prefix: str) -> list[str]:
         return sorted(o.path for o in self.repo.ref(ref).objects(prefix=prefix))
 
+    def checksums(self, ref: str, prefix: str) -> "dict[str, str]":
+        """Caminho → checksum de cada objeto abaixo de `prefix`, numa só listagem (sem ler nem fazer stat a cada um)."""
+        return {o.path: o.checksum for o in self.repo.ref(ref).objects(prefix=prefix)}
+
+    def branch_names(self) -> "list[str]":
+        return sorted(b.id for b in self.repo.branches())
+
     def partitions(self, ref: str, prefix: str) -> "list[str]":
         """Os "diretórios" logo abaixo de `prefix` (ex.: bronze/dt=2026-11-14/), sem listar os ficheiros."""
         return sorted(o.path for o in self.repo.ref(ref).objects(prefix=prefix, delimiter="/")

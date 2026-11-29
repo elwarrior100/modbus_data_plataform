@@ -43,6 +43,13 @@ class FakeLake:
     def list(self, ref, prefix):
         return sorted(p for p in self._view(ref) if p.startswith(prefix))
 
+    def checksums(self, ref, prefix):
+        import hashlib
+        return {p: hashlib.md5(d).hexdigest() for p, d in self._view(ref).items() if p.startswith(prefix)}
+
+    def branch_names(self):
+        return sorted(self.branches)
+
     def partitions(self, ref, prefix):
         out = set()
         for p in self._view(ref):

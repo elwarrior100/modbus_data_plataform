@@ -81,6 +81,11 @@ class Serving:
                   FROM {self.s}.releases r, {self.s}.latest_stable p JOIN {self.s}.releases rp ON rp.tag = p.release
                  WHERE (r.stamp, r.tag) <= (rp.stamp, rp.tag)
                  ORDER BY r.day, r.stamp DESC, r.tag DESC;
+                -- para o dashboard de qualidade (ADR-023): a release estável, o dia dela e há quanto tempo saiu
+                CREATE OR REPLACE VIEW {self.v}.release_status AS
+                SELECT p.release, r.day, r.g3, p.set_at, r.loaded_at,
+                       (SELECT count(*) FROM {self.s}.releases) AS releases
+                  FROM {self.s}.latest_stable p JOIN {self.s}.releases r ON r.tag = p.release;
             """)
 
     def _db(self):

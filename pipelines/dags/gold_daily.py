@@ -67,12 +67,15 @@ with DAG(
             out.update(release=r.tag, release_created=r.created, latest_stable_moved=r.pointer_moved)
         return out
 
-    @task(executor_config=PROJECT_IMAGE)
-    def serve(_gold: dict) -> dict:
+    @task(executor_config=PROJECT_IMAGE, trigger_rule="all_done")
+    def serve() -> dict:
         """O gold das releases no Postgres do BI (ADR-022, S1): carrega as releases que faltem e copia o LATEST_STABLE.
+        E os resultados do G2 e do G3 (ADR-023): reconcilia `quality.*` com as atestações do lakeFS.
         Tarefa à parte, depois da release: se o Postgres falhar, a release já está feita e esta tarefa repete sozinha
-        (retries); o `sync` é idempotente e corrige qualquer divergência com o lakeFS."""
+        (retries); os dois `sync` são idempotentes e corrigem qualquer divergência com o lakeFS. Corre também quando o
+        gold do dia falhou (`all_done`): a qualidade é precisamente o que se quer ver nesse dia."""
         from gold import serving
+        from silver import gate_results
         from silver.lake import Lake
 
         s = serving.from_env()
@@ -80,11 +83,13 @@ with DAG(
             print("SERVING_DATABASE_URL não definido: o gold não vai para o Postgres neste ambiente")
             return {"skipped": True}
         lake = Lake.from_env()
+        quality = gate_results.from_env().sync(lake)
+        print(f"qualidade: {quality}")
         r = s.sync(lake)
         problems = s.check(lake)
         if problems:
             raise RuntimeError(f"o Postgres do BI ficou diferente do lakeFS: {problems}")
         print(r)
-        return {"loaded": r.loaded, "pointer": r.pointer, "rows": r.rows}
+        return {"loaded": r.loaded, "pointer": r.pointer, "rows": r.rows, "quality": quality}
 
-    serve(silver_to_gold())
+    silver_to_gold() >> serve()

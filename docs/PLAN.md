@@ -882,8 +882,9 @@ código e explica-o; ver CLAUDE.md.)*
      extensão existir. A subscrição OPC UA não guarda nada enquanto está desligada. Lição: o collector deve voltar a
      tentar instalar o live sozinho (por exemplo, a cada 5 min), sem precisar de ser reiniciado. 🟡 (24-11) Corrigido no
      disco, por rever: um vigia (`live.keep_installed`, numa thread do collector) verifica a cada 5 min (`LIVE_CHECK_S`)
-     o trigger e a hypertable, e reinstala o que faltar. Testes do ingest: 41 passam, 4 deles novos. Falta o commit, a
-     imagem e a promoção.
+     o trigger e a hypertable, e reinstala o que faltar. Testes do ingest: 41 passam, 4 deles novos. ✅ Na Oracle às
+     21:35 UTC (projeto f94cf4b, plataforma 007b2e3): um buraco de 12 s na troca do collector (o último por esta razão),
+     0 falhas no live e 0,13 s de atraso; as 19 aplicações Synced/Healthy.
    - ⬜ **Ressalva 2:** testar a ligação do datasource de ponta a ponta na Oracle (abrir o dashboard "Modbus · Live").
      Medir a latência na Oracle numa altura em que 20 spikes não contem: eles entram na silver e no gold do dia.
    - ⬜ **Ressalva 3:** o commit da correção das tags `gold-v*` fora do formato (está no disco, com testes). Só afeta
@@ -892,4 +893,24 @@ código e explica-o; ver CLAUDE.md.)*
      1 264 537 amostras), o `LATEST_STABLE` movido e o OpenMetadata atualizado. A tarefa `serve` copiou 42 598 linhas
      para a base `serving` (15 MB), e as vistas `gold.*` mostram essa release. O dump das 02:30 saiu completo com as
      flags novas. A retenção da silver das 03:30 (simulação) não tirou nenhum dia. O live tem 0 falhas e 0,87 s de atraso.
-   - ⬜ Depois: os dashboards de qualidade e o executivo, B1 (Superset) e a semana de medição da memória (P1).
+   - ✅ (25-11) 2.ª release real na Oracle: `gold-v1.0.0_202611250240` (dia 24-11, G3 `pass`), copiada pelo `serve`.
+   - 🟡 (25-11) **Ressalva 2:** o datasource funciona de ponta a ponta na Oracle (as consultas do Grafana respondem `ok`).
+     Mas os 3 painéis "agora" mostravam "No data": filtravam um campo `value` que a transformação `rowsToFields` já
+     tinha renomeado com o nome de cada sinal. Corrigido no disco (repo `platform`, `dashboard-live.yaml`). Falta o
+     commit e ver no ecrã.
+   - 🟡 (25-11) **Dashboard de qualidade, ADR-023 aceite** (Q1, com as 8 condições de uma revisão independente). No
+     disco, por rever:
+     - G2/G3 em `quality.gate_runs` + `gate_findings` (`pipelines/src/silver/gate_results.py`), gravados depois do merge
+       ou no fail; o `serve` (agora `all_done`) reconcilia todos os dias com o lakeFS;
+     - G1 por um trigger em `batches` → `live.g1_batches` (o Grafana nunca lê a spool);
+     - o papel `grafana_serving`, a datasource `serving-pg`, e todas as bases fechadas a PUBLIC (antes qualquer papel se
+       ligava a qualquer base, incluindo a `ingest`);
+     - o dashboard "Modbus · Qualidade" (20 painéis, gerado por `scripts/modbus-dashboard-quality.py`);
+     - a latência gravada por `tests/phase7/run.sh` em `quality.latency_runs`.
+     Testes: pipelines 121 + 8 novos (com o lakeFS real), ingest 42. No cluster local já correram o bootstrap, o
+     backfill (48 do main + 141 branches) e todas as consultas dos painéis com os papéis do Grafana. Falta o commit,
+     a promoção, o bootstrap na Oracle e o `EXPLAIN` do G1 (condição 1).
+   - ⚠️ (25-11) Achado pelo dashboard: na Oracle, o MOTOR-01 tem `no_data_s` = 86 400 (cobertura 0) nos dias 22 e
+     23-11, com 100 % de leituras GOOD e o sinal `state` com só 3 amostras em 2 dias. O G3 deu `pass` na mesma. ⬜ Investigar
+     (o estado do motor no gold e uma regra do G3 para um ativo sem dados o dia inteiro).
+   - ⬜ Depois: o dashboard executivo, B1 (Superset) e a semana de medição da memória (P1).

@@ -102,3 +102,30 @@ def test_a_protected_main_refuses_direct_commits_but_the_installer_still_works(s
         assert time.time() < deadline, "a proteção do main não entrou em vigor"
         time.sleep(5)
     assert install(repo) is False                                      # já estava instalado: nada a fazer, mesmo protegido
+
+
+def test_gate_results_sync_on_the_real_lakefs(scratch):
+    """ADR-023: a listagem com checksums e os branches no lakeFS REAL; o pass do main e o fail do branch por juntar
+    chegam ao Postgres (só com SERVING_TEST_DSN)."""
+    if not os.environ.get("SERVING_TEST_DSN"):
+        pytest.skip("sem Postgres de teste (SERVING_TEST_DSN)")
+    import uuid
+
+    import psycopg
+
+    from silver.gate_results import GateResults
+    lake, _ = scratch
+    run_hour(lake, NORMAL)
+    with pytest.raises(GateFailed):
+        run_hour(lake, GAP)
+    sums = lake.checksums("main", "_gates/g2/")
+    assert list(sums) == ["_gates/g2/dt=2026-11-03/hour=09.json"] and all(sums.values())
+    assert "silver-2026-11-02-10" in lake.branch_names()
+    r = GateResults(os.environ["SERVING_TEST_DSN"], schema="t" + uuid.uuid4().hex[:10] + "_quality")
+    try:
+        assert r.sync(lake) == {"main": 1, "branches": 1} and r.sync(lake) == {"main": 0, "branches": 0}
+        assert r.runs()[("G2", "2026-11-03T09")] == (True, sums["_gates/g2/dt=2026-11-03/hour=09.json"])
+        assert r.runs()[("G2", "2026-11-02T10")][0] is False
+    finally:
+        with psycopg.connect(os.environ["SERVING_TEST_DSN"], autocommit=True) as db:
+            db.execute(f"DROP SCHEMA IF EXISTS {r.s} CASCADE")

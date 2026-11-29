@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from . import g2, openmetadata
+from . import g2, gate_results, openmetadata
 from .catalog import load_catalog
 from .transform import VERSION, SilverError, transform
 
@@ -79,9 +79,11 @@ def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_bran
     hook("verify")
 
     if report.status == "fail":                                 # o hook do lakeFS recusaria de qualquer forma; aqui falha-se cedo e alto
+        gate_results.publish(lake, branch, gate_path, merged=False, ref=branch)    # o dashboard de qualidade (ADR-023)
         raise GateFailed(f"G2 falhou para {dt}T{hh}: {report.summary}. O branch {branch} fica por juntar para autópsia.")
     lake.merge(branch, target, f"silver: {dt} hora {hh}")
     hook("merge")
+    gate_results.publish(lake, branch, gate_path, merged=True, ref=lake.resolve(target))  # melhor esforço (ADR-023)
     if not keep_branch:
         lake.delete_branch(branch)
     return RunResult(f"{dt}T{hh}", False, result.bronze_rows, result.silver_rows, report.status, bronze_commit)

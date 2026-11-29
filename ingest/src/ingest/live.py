@@ -112,6 +112,40 @@ BEGIN
 END
 $fn$;
 CREATE OR REPLACE TRIGGER live_copy AFTER INSERT ON events FOR EACH ROW EXECUTE FUNCTION live_copy();
+
+-- G1 para o dashboard de qualidade (ADR-023, condição 1 da revisão): o resultado de cada lote, com o instante em que o
+-- writer o deu por terminado. O Grafana lê esta tabela pequena e nunca a spool (`events` / `batches`).
+CREATE TABLE IF NOT EXISTS {live}.g1_batches (
+    validated_at TIMESTAMPTZ NOT NULL,
+    batch_id TEXT NOT NULL,
+    status TEXT NOT NULL,                  -- pass (exported) | fail (rejected)
+    rows INTEGER NOT NULL,
+    detail TEXT);                          -- as primeiras violações, quando o G1 recusou
+SELECT {ts}.create_hypertable('{live}.g1_batches', {ts}.by_range('validated_at', INTERVAL '7 days'),
+                              if_not_exists => true);
+SELECT {ts}.add_retention_policy('{live}.g1_batches', INTERVAL '30 days', if_not_exists => true);
+
+CREATE OR REPLACE FUNCTION live_g1() RETURNS trigger LANGUAGE plpgsql
+SET lock_timeout = '100ms' AS $fn$
+BEGIN
+    BEGIN
+        INSERT INTO {live}.g1_batches (validated_at, batch_id, status, rows, detail)
+        VALUES (now(), NEW.batch_id, CASE NEW.state WHEN 'exported' THEN 'pass' ELSE 'fail' END, NEW.rows, NEW.detail);
+    EXCEPTION WHEN OTHERS THEN
+        -- como no live_copy: nunca falha o writer
+        RAISE WARNING 'live: lote % não copiado para o g1_batches: %', NEW.batch_id, SQLERRM;
+        BEGIN
+            UPDATE {live}.health SET failures = failures + 1, last_error = left(SQLERRM, 500), last_at = now();
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+    END;
+    RETURN NULL;
+END
+$fn$;
+CREATE OR REPLACE TRIGGER live_g1 AFTER UPDATE OF state ON batches FOR EACH ROW
+    WHEN (NEW.state IN ('exported', 'rejected') AND OLD.state IS DISTINCT FROM NEW.state)
+    EXECUTE FUNCTION live_g1();
 """
 
 
@@ -146,10 +180,12 @@ def installed(dsn: str, *, live: str = LIVE) -> bool:
     bloqueia a spool (o `install`, esse, troca o trigger e prende a `events` por um instante)."""
     with psycopg.connect(dsn, connect_timeout=5) as db:
         return db.execute(
-            "SELECT to_regclass(%s) IS NOT NULL AND to_regclass(%s) IS NOT NULL AND EXISTS ("
-            "  SELECT FROM pg_trigger WHERE tgname = 'live_copy' AND tgrelid = to_regclass('events')"
-            "  AND tgenabled <> 'D')",
-            (f"{live}.readings", f"{live}.health")).fetchone()[0]
+            "SELECT to_regclass(%s) IS NOT NULL AND to_regclass(%s) IS NOT NULL AND to_regclass(%s) IS NOT NULL"
+            "  AND EXISTS (SELECT FROM pg_trigger WHERE tgname = 'live_copy' AND tgrelid = to_regclass('events')"
+            "              AND tgenabled <> 'D')"
+            "  AND EXISTS (SELECT FROM pg_trigger WHERE tgname = 'live_g1' AND tgrelid = to_regclass('batches')"
+            "              AND tgenabled <> 'D')",
+            (f"{live}.readings", f"{live}.health", f"{live}.g1_batches")).fetchone()[0]
 
 
 def ensure(dsn: str, *, live: str = LIVE) -> bool:

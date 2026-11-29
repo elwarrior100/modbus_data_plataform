@@ -31,6 +31,13 @@ def live(dsn):
     name = schema + "_live"
     spool = Spool(dsn)
     install(dsn, live=name)
+    # as amostras dos testes são de 7-11 (helpers.NOW): a retenção de 7 dias do Timescale, que corre em segundo plano,
+    # apagava-as a meio do teste. As políticas não são o que aqui se testa, por isso saem.
+    with psycopg.connect(dsn, autocommit=True) as db:
+        ts = db.execute("SELECT extnamespace::regnamespace::text FROM pg_extension "
+                        "WHERE extname = 'timescaledb'").fetchone()[0]
+        db.execute(f"SELECT {ts}.delete_job(job_id) FROM timescaledb_information.jobs WHERE hypertable_schema = %s",
+                   (name,))
     yield spool, dsn, name
     spool.close()
     with psycopg.connect(dsn, autocommit=True) as db:
@@ -179,3 +186,27 @@ def test_the_keeper_installs_when_the_extension_arrives_later(new_dsn, monkeypat
 
 def test_ensure_without_a_database_does_not_raise():
     assert ensure("postgresql://ninguem@127.0.0.1:1/nada?connect_timeout=1") is False
+
+
+def test_each_finished_batch_lands_in_g1_batches_and_the_writer_never_fails(live):
+    """ADR-023 (condição 1): o resultado do G1 de cada lote fica em live.g1_batches, com o instante em que terminou;
+    os estados intermédios não entram; e sem a tabela o writer continua."""
+    spool, dsn, name = live
+    spool.add([sample(1), sample(2), sample(3)])
+    ok = spool.assign_batch(2, 0, NOW + 10 * SEC)
+    bad = spool.assign_batch(2, 0, NOW + 10 * SEC)
+    spool.set_state(ok.batch_id, "exported")
+    spool.set_state(bad.batch_id, "rejected", '["G1-03 nó desconhecido"]')
+    spool.set_state(bad.batch_id, "rejected", '["G1-03 nó desconhecido"]')      # repetido: não conta outra vez
+    with psycopg.connect(dsn) as db:
+        got = db.execute(f"SELECT batch_id, status, rows, detail, validated_at > now() - interval '1 minute' "
+                         f"FROM {name}.g1_batches ORDER BY status DESC").fetchall()
+    assert got == [(ok.batch_id, "pass", ok.rows, None, True), (bad.batch_id, "fail", bad.rows, '["G1-03 nó desconhecido"]', True)]
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute(f"DROP TABLE {name}.g1_batches")
+    assert not installed(dsn, live=name)
+    spool.add([sample(4)])
+    third = spool.assign_batch(5, 0, NOW + 10 * SEC)
+    spool.set_state(third.batch_id, "exported")                                   # sem a tabela: não falha
+    assert spool.batch(third.batch_id).state == "exported"
+    assert ensure(dsn, live=name) and installed(dsn, live=name)
