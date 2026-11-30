@@ -1,7 +1,7 @@
 # ADR-023: Dashboard de qualidade (Fase 7)
 
 **Estado:** aceite (2026-11-25): Q1, o instante do G1 sem ler a spool e os 6 painéis, com as condições de uma revisão
-independente (secção 7). Em curso.
+independente (secção 7). Na Oracle desde 29-11.
 **Liga a:** PLAN Fase 7 ("dashboard de qualidade"), ADR-022 §6 passo 3 (dashboards como código, no Grafana), ADR-008
 (gates e imposição), ADR-019 (G3 e releases).
 
@@ -77,7 +77,7 @@ ao fim de 7 dias e os recusados ao fim de 30.
 
 | # | Condição | Como ficou cumprida |
 |---|---|---|
-| 1 | O Grafana não lê `events` nem `batches` (G1) | Um trigger `live_g1` (AFTER UPDATE OF state em `batches`) copia cada lote terminado (`exported` → pass, `rejected` → fail) para a hypertable `live.g1_batches`, com `validated_at = now()`. Retenção de 30 dias. Em melhor esforço, como o `live_copy`: um erro nunca falha o writer. O vigia do collector recria-o depois de um restauro. Teste: `test_each_finished_batch_lands_in_g1_batches_and_the_writer_never_fails`. Falta o `EXPLAIN` na Oracle. |
+| 1 | O Grafana não lê `events` nem `batches` (G1) | Um trigger `live_g1` (AFTER UPDATE OF state em `batches`) copia cada lote terminado (`exported` → pass, `rejected` → fail) para a hypertable `live.g1_batches`, com `validated_at = now()`. Retenção de 30 dias. Em melhor esforço, como o `live_copy`: um erro nunca falha o writer. O vigia do collector recria-o depois de um restauro. Teste: `test_each_finished_batch_lands_in_g1_batches_and_the_writer_never_fails`. `EXPLAIN` na Oracle (29-11): só o índice de `g1_batches`. |
 | 2 | Chave e escrita idempotente; `merged` e commit depois do merge; o fail com o branch | `quality.gate_runs`, com chave (gate, partição), e `quality.gate_findings`, com chave (gate, partição, regra, ativo, n). Cada partição se grava numa só transação: upsert mais DELETE e INSERT das regras. A gravação faz-se **depois** do merge (`merged = true`, `ref` = o commit do `main`) ou antes de levantar o fail (`merged = false`, `ref` = o branch). Testes: `test_running_the_same_hour_twice_keeps_the_same_rows` e `test_a_failed_hour_is_recorded_with_its_branch_and_the_rules`. |
 | 3 | Reconciliação diária e ensaio de restauro | `GateResults.sync` corre todos os dias na tarefa `serve`, com `all_done`, por isso também nos dias de fail. Compara o checksum do lakeFS (uma só listagem, sem ler os ficheiros iguais) e lê os branches `silver-*`/`gold-*` por juntar. Teste: `test_sync_rebuilds_everything_from_the_lake_after_a_restore` (TRUNCATE e depois `sync` dá as mesmas linhas). Também no lakeFS real: `test_gate_results_sync_on_the_real_lakefs`. |
 | 4 | Falhas antigas | O `sync` lê os branches por juntar que ainda existem. Uma falha cujo branch já foi apagado pela limpeza não se recupera (escrito no módulo). |

@@ -889,6 +889,12 @@ código e explica-o; ver CLAUDE.md.)*
      Medir a latência na Oracle numa altura em que 20 spikes não contem: eles entram na silver e no gold do dia.
    - ⬜ **Ressalva 3:** o commit da correção das tags `gold-v*` fora do formato (está no disco, com testes). Só afeta
      o cluster local, que tem a `gold-v0.1.0` do spike.
+   - 🟡 (25-11) **MOTOR-01 "sem dados" no gold (dias 22 e 23-11), apesar de as leituras estarem GOOD.** Havia duas causas.
+     A primeira: o 1.º dia do gold não tinha D−1, e o estado do motor (RUNNING desde 22-11 22:29) estava fora da janela.
+     A segunda: no mesmo segundo, um BAD do gateway ganhava à leitura do PLC (o que contraria o ADR-018). A correção está
+     no disco, por rever: o estado inicial procura-se na silver anterior, a ordem dentro do segundo é pelo `server_ts`,
+     e há uma regra nova, o G3-07 (`warn`). Ver o ADR-024. Testes: 114 passam e 24 saltam. Falta o commit, a imagem, a
+     promoção e reprocessar 23-11 e depois 24-11.
    - ✅ (24-11) **1.ª release real na Oracle, com o S1:** `gold-v1.0.0_202611240240` do dia 23-11 (G3 `pass`,
      1 264 537 amostras), o `LATEST_STABLE` movido e o OpenMetadata atualizado. A tarefa `serve` copiou 42 598 linhas
      para a base `serving` (15 MB), e as vistas `gold.*` mostram essa release. O dump das 02:30 saiu completo com as
@@ -896,8 +902,8 @@ código e explica-o; ver CLAUDE.md.)*
    - ✅ (25-11) 2.ª release real na Oracle: `gold-v1.0.0_202611250240` (dia 24-11, G3 `pass`), copiada pelo `serve`.
    - 🟡 (25-11) **Ressalva 2:** o datasource funciona de ponta a ponta na Oracle (as consultas do Grafana respondem `ok`).
      Mas os 3 painéis "agora" mostravam "No data": filtravam um campo `value` que a transformação `rowsToFields` já
-     tinha renomeado com o nome de cada sinal. Corrigido no disco (repo `platform`, `dashboard-live.yaml`). Falta o
-     commit e ver no ecrã.
+     tinha renomeado com o nome de cada sinal. Corrigido (plataforma `0e2e1d1`, na Oracle a 29-11).
+     Falta ver no ecrã.
    - 🟡 (25-11) **Dashboard de qualidade, ADR-023 aceite** (Q1, com as 8 condições de uma revisão independente). No
      disco, por rever:
      - G2/G3 em `quality.gate_runs` + `gate_findings` (`pipelines/src/silver/gate_results.py`), gravados depois do merge
@@ -908,9 +914,19 @@ código e explica-o; ver CLAUDE.md.)*
      - o dashboard "Modbus · Qualidade" (20 painéis, gerado por `scripts/modbus-dashboard-quality.py`);
      - a latência gravada por `tests/phase7/run.sh` em `quality.latency_runs`.
      Testes: pipelines 121 + 8 novos (com o lakeFS real), ingest 42. No cluster local já correram o bootstrap, o
-     backfill (48 do main + 141 branches) e todas as consultas dos painéis com os papéis do Grafana. Falta o commit,
-     a promoção, o bootstrap na Oracle e o `EXPLAIN` do G1 (condição 1).
+     backfill (48 do main + 141 branches) e todas as consultas dos painéis com os papéis do Grafana.
+   - ✅ (29-11) **Na Oracle** (projeto `7bfd7b8`, plataforma `0e2e1d1`): bootstrap do `serving` feito (todas as bases
+     sem CONNECT para PUBLIC); backfill de 265 partições do `main` + 3 branches por juntar (G2 de 14-11 a 29-11: 166
+     pass, 93 warn, 3 fail; G3: 3 pass, 3 warn com o G3-06 PSI em 26–28-11); vista `gold.release_status` criada (um
+     `serving.sync` à mão, o mesmo do `serve`). O 1.º lote em `live.g1_batches` entrou às 11:37 (`pass`, 8 790 linhas).
+     Condição 1: o `EXPLAIN` do painel G1 só usa o índice da `g1_batches` (Bitmap Index Scan), nunca a `events`. Os
+     papéis `grafana_serving` e `grafana_live` leem todas as tabelas dos painéis. ⬜ Ver os dois dashboards no ecrã
+     (o Stéphane); ⬜ correr `tests/phase7/run.sh` na Oracle para a 1.ª linha de `quality.latency_runs`.
+   - 🔎 (29-11) O `LATEST_STABLE` continua na release de 25-11: as de 26, 27 e 28-11 saíram com G3 `warn` (G3-06, PSI
+     0,26–0,60 no CHILLER-01 e no MOTOR-01), e o ponteiro só avança com `pass` (ADR-019 D9, como pretendido). Mas
+     assim o BI fica dias atrás: ⬜ perceber se o PSI está a apanhar uma mudança real do simulador ou se o limite é
+     apertado demais.
    - ⚠️ (25-11) Achado pelo dashboard: na Oracle, o MOTOR-01 tem `no_data_s` = 86 400 (cobertura 0) nos dias 22 e
-     23-11, com 100 % de leituras GOOD e o sinal `state` com só 3 amostras em 2 dias. O G3 deu `pass` na mesma. ⬜ Investigar
-     (o estado do motor no gold e uma regra do G3 para um ativo sem dados o dia inteiro).
+     23-11, com 100 % de leituras GOOD e o sinal `state` com só 3 amostras em 2 dias. O G3 deu `pass` na mesma.
+     Investigado: ver o item "MOTOR-01 sem dados" acima e o ADR-024 (29-11: a correção já está neste disco, por rever).
    - ⬜ Depois: o dashboard executivo, B1 (Superset) e a semana de medição da memória (P1).
