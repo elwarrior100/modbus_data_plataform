@@ -26,7 +26,7 @@ MISSING_HOURS_BLOCK = 6              # G3-04: mais do que isto de horas sem silv
 KWH_PER_M3 = (0.05, 2.0)             # G3-03: consumo específico plausível para uma bomba de água
 COP_MAX = 12.0                       # G3-03: um chiller real fica muito abaixo do limite de Carnot (~15 nestas temperaturas)
 VOLUME_TOLERANCE = 0.20              # G3-05: ±20 % das amostras contra a média dos 7 dias anteriores
-PSI_WARN = 0.25                      # G3-06: PSI acima disto = a distribuição mudou
+PSI_CHI2_99 = 21.666                 # G3-06: qui-quadrado com 9 graus de liberdade (10 intervalos), 99 % (ADR-025)
 MIN_HISTORY_DAYS = 3                 # G3-06: com menos dias anteriores no gold, o PSI não diz nada (fica `info`)
 
 
@@ -78,6 +78,13 @@ def psi(reference: list[float], current: list[float], bins: int = 10) -> float |
 
     ref, cur = shares(reference), shares(current)
     return sum((c - r) * math.log(c / r) for r, c in zip(ref, cur))
+
+
+def psi_limit(n_current: int, n_reference: int) -> float:
+    """O limite do G3-06 (ADR-025). Sem mudança nenhuma, PSI × n·m/(n+m) segue mais ou menos um qui-quadrado com
+    (intervalos − 1) graus de liberdade: por isso, com poucos pontos, o PSI é grande só por acaso. Este é o valor que o
+    acaso só passa 1 vez em 100. Com 24 médias horárias contra 168 dá ≈ 1,03 (o 0,25 clássico é para milhares)."""
+    return PSI_CHI2_99 * (1 / n_current + 1 / n_reference)
 
 
 def evaluate(day: date, gold_files: dict[str, Path], silver_files: list[Path], *, silver_hours: set[int],
@@ -192,7 +199,11 @@ def evaluate(day: date, gold_files: dict[str, Path], silver_files: list[Path], *
             ref = [r[0] for r in con.execute("SELECT mean_value FROM hist WHERE asset_id = ? AND tag_name = ?", [asset, tag]).fetchall()]
             cur = [r[0] for r in con.execute("SELECT mean_value FROM fact_tag_hour WHERE asset_id = ? AND tag_name = ?", [asset, tag]).fetchall()]
             value = psi(ref, cur)
-            if value is not None and value > PSI_WARN:
-                f.append(Finding("G3-06", "warn", round(value, 4), PSI_WARN, f"{tag}: a média horária mudou de distribuição (PSI {value:.2f})", asset))
+            if value is None:
+                continue
+            limit = psi_limit(sum(x is not None for x in cur), sum(x is not None for x in ref))
+            if value > limit:
+                f.append(Finding("G3-06", "warn", round(value, 4), round(limit, 4),
+                                 f"{tag}: a média horária mudou de distribuição (PSI {value:.2f}, limite {limit:.2f})", asset))
     con.close()
     return report

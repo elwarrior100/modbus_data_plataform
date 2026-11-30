@@ -141,7 +141,7 @@ O mesmo desenho do G2: o **G3** (Python, `pipelines/src/gold/g3.py`) decide e es
 | G3-03 física | cada hora soma 3600 s (estados + sem dados; tempo planeado + paragens planeadas); energia, volume e contagens ≥ 0; nos KPIs: disponibilidade e cobertura em [0, 1], kWh/m³ em [0,05; 2], rendimento em ]0, 1], COP em ]0, 12] **(a calibrar)** | — | fora |
 | G3-04 cobertura | horas de D sem silver no `main` (recusadas pelo G2, ou que não correram) | qualquer | > 6 h **(a calibrar)** |
 | G3-05 volume | amostras do dia contra a média dos dias anteriores que estão no gold (até 7) | ±20 % | — (`info` sem histórico) |
-| G3-06 deriva | PSI das médias horárias de cada tag analógica contra os dias anteriores (decis da referência) | PSI > 0,25 | — (`info` com menos de 3 dias de histórico) |
+| G3-06 deriva | PSI das médias horárias de cada tag analógica contra os dias anteriores (decis da referência) | PSI > 21,67 × (1/n_dia + 1/n_ref), ≈ 1,03 com 24 contra 168 (ADR-025; o 0,25 fixo avisava por acaso) | — (`info` com menos de 3 dias de histórico) |
 | G3-07 estado desconhecido | um ativo com o dia inteiro "sem dados" no `fact_asset_hour` (nenhum segundo com estado), mas com leituras GOOD no `fact_tag_hour` — quase sempre falta o estado inicial (ADR-024) | qualquer | — |
 
 O rendimento > 1 e o COP > 12 não estavam no ADR: são impossíveis fisicamente (um rendimento acima de 1 cria energia),

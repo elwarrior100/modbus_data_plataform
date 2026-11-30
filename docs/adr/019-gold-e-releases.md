@@ -119,7 +119,7 @@ Como o G2: **Python no DAG escreve a prova, o hook Lua do lakeFS confere-a.** At
 | G3-03 física | segundos por hora = 3600 (somando os estados e o "sem dados"); disponibilidade em [0, 1]; energia e volume ≥ 0; kWh/m³ dentro de [0,05; 2] **(a calibrar)** | — | fora |
 | G3-04 cobertura | horas do dia cuja silver foi **recusada pelo G2** (não estão no `main`) | qualquer | > 6 h **(a calibrar)** |
 | G3-05 volume | n.º de linhas da silver do dia contra a média dos 7 dias anteriores | ±20 % | — |
-| G3-06 deriva | PSI da média horária de cada tag analógica contra os 7 dias anteriores | PSI > 0,25 | — (`info` até haver histórico) |
+| G3-06 deriva | PSI da média horária de cada tag analógica contra os 7 dias anteriores | PSI > 0,25 (corrigido no ADR-025: limite que depende do número de pontos) | — (`info` até haver histórico) |
 
 O PSI/KS do PLAN entra como aviso e não como bloqueio: com um simulador, uma deriva é muitas vezes um cenário de
 propósito (o `drift`). Bloquear deixaria o gold sem os dados que a Fase 8 precisa.

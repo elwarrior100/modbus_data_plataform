@@ -114,6 +114,19 @@ def test_psi_is_small_for_the_same_distribution_and_large_for_a_shifted_one():
     assert g3.psi(ref[:5], ref) is None                                           # pouco histórico: não se calcula
 
 
+def test_g3_06_noise_alone_rarely_passes_the_limit_but_a_real_drift_does():
+    """ADR-025: com 24 médias horárias contra 168, o 0,25 fixo avisava em ~2/3 dos sinais sem mudança nenhuma."""
+    rng = random.Random(7)
+    runs = 2000
+    ref = lambda: [rng.gauss(50, 1) for _ in range(168)]                         # noqa: E731
+    noise = [g3.psi(ref(), [rng.gauss(50, 1) for _ in range(24)]) for _ in range(runs)]
+    assert sum(v > 0.25 for v in noise) / runs > 0.5                              # o limite antigo: quase sempre
+    assert sum(v > g3.psi_limit(24, 168) for v in noise) / runs < 0.02            # o novo: ~1 %
+    moved = [g3.psi(ref(), [rng.gauss(52, 1) for _ in range(24)]) for _ in range(200)]   # deriva de 2 sd
+    assert sum(v > g3.psi_limit(24, 168) for v in moved) / 200 > 0.95
+    assert g3.psi_limit(24, 72) > g3.psi_limit(24, 168) > g3.psi_limit(1440, 10080)
+
+
 def test_the_attestation_carries_the_checksums_and_the_inputs(sunday):
     result, silver, _ = sunday
     report = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS)

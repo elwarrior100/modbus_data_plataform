@@ -893,8 +893,15 @@ código e explica-o; ver CLAUDE.md.)*
      A primeira: o 1.º dia do gold não tinha D−1, e o estado do motor (RUNNING desde 22-11 22:29) estava fora da janela.
      A segunda: no mesmo segundo, um BAD do gateway ganhava à leitura do PLC (o que contraria o ADR-018). A correção está
      no disco, por rever: o estado inicial procura-se na silver anterior, a ordem dentro do segundo é pelo `server_ts`,
-     e há uma regra nova, o G3-07 (`warn`). Ver o ADR-024. Testes: 114 passam e 24 saltam. Falta o commit, a imagem, a
-     promoção e reprocessar 23-11 e depois 24-11.
+     e há uma regra nova, o G3-07 (`warn`). Ver o ADR-024. Testes: 127 passam, mais 19 com o lakeFS real (30-11).
+   - ✅ (30-11) **Na Oracle** (projeto `1ac700c`, plataforma `209346c`). Reprocessados 23-11 → `gold-v1.0.1_202611302213`
+     e 24-11 → `gold-v1.0.1_202611302227`, ambos com G3 `pass`. O MOTOR-01 passou de 86 400 s "sem dados" para 86 400 s
+     a trabalhar (dia 23), e no dia 24 de 39 000 s para 0. **Atenção (Airflow 3):** um *clear* normal repete a corrida
+     com a versão da DAG **e da imagem** da 1.ª vez (a 1.ª tentativa refez o gold antigo, sem release nova). Para
+     reprocessar com o código novo é preciso o "Run on latest version" (UI) ou `dag.clear(..., run_on_latest_version=True)`.
+     O KPI do dia de produção 24-11 (turnos de 24-11 06h a 25-11 06h) fica na release do dia 25-11, por isso também se
+     reprocessou o 25-11 → `gold-v1.0.1_202611302235` (G3 `pass`), e o `LATEST_STABLE` avançou para ela. No BI, o
+     MOTOR-01 tem agora 0 s sem dados e cobertura 1 em todos os dias de produção, de 22 a 28-11.
    - ✅ (24-11) **1.ª release real na Oracle, com o S1:** `gold-v1.0.0_202611240240` do dia 23-11 (G3 `pass`,
      1 264 537 amostras), o `LATEST_STABLE` movido e o OpenMetadata atualizado. A tarefa `serve` copiou 42 598 linhas
      para a base `serving` (15 MB), e as vistas `gold.*` mostram essa release. O dump das 02:30 saiu completo com as
@@ -924,8 +931,11 @@ código e explica-o; ver CLAUDE.md.)*
      (o Stéphane); ⬜ correr `tests/phase7/run.sh` na Oracle para a 1.ª linha de `quality.latency_runs`.
    - 🔎 (29-11) O `LATEST_STABLE` continua na release de 25-11: as de 26, 27 e 28-11 saíram com G3 `warn` (G3-06, PSI
      0,26–0,60 no CHILLER-01 e no MOTOR-01), e o ponteiro só avança com `pass` (ADR-019 D9, como pretendido). Mas
-     assim o BI fica dias atrás: ⬜ perceber se o PSI está a apanhar uma mudança real do simulador ou se o limite é
-     apertado demais.
+     assim o BI fica dias atrás.
+   - 🟡 (30-11) **G3-06: o aviso era ruído (ADR-025, escolhida a B).** Com 24 médias horárias, o PSI passa 0,25 por
+     acaso em ~2/3 dos sinais (medido: 65 % nos dados reais, 68 % em ruído puro). O limite passa a depender do número
+     de pontos (≈ 1,03 com 24 contra 168). Sobre 26–29-11: 0 avisos (antes 9 a 14 por dia); uma deriva de 2 sd continua
+     a ser apanhada. No disco, por rever. ⬜ commit, promoção; o `LATEST_STABLE` volta a avançar a partir da 1.ª noite.
    - ⚠️ (25-11) Achado pelo dashboard: na Oracle, o MOTOR-01 tem `no_data_s` = 86 400 (cobertura 0) nos dias 22 e
      23-11, com 100 % de leituras GOOD e o sinal `state` com só 3 amostras em 2 dias. O G3 deu `pass` na mesma.
      Investigado: ver o item "MOTOR-01 sem dados" acima e o ADR-024 (29-11: a correção já está neste disco, por rever).
