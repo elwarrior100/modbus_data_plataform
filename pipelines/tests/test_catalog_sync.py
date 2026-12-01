@@ -135,3 +135,15 @@ def test_silver_and_gold_publishers_still_never_fail_when_openmetadata_is_down(l
     silver_om.publish(NIGHT, silver_om.report_from_attestation(att))
     gold_om.publish(lake, SUNDAY)
     assert time.monotonic() - t < 2                            # recusa imediata, não espera pelo timeout de 10 s
+
+
+def test_the_window_is_the_platform_cronjob_window():
+    assert cs.in_window(datetime(2026, 12, 2, 2, 50, tzinfo=UTC)) and cs.in_window(datetime(2026, 12, 2, 3, 24, tzinfo=UTC))
+    assert not cs.in_window(datetime(2026, 12, 2, 3, 25, tzinfo=UTC))
+    assert not cs.in_window(datetime(2026, 12, 1, 17, 55, tzinfo=UTC))      # a noite em falta corrida à tarde
+
+
+def test_outside_the_window_one_try_and_no_waiting():
+    slept = []
+    assert cs.wait_ready(FakeClient(down=True), timeout=0, sleep=slept.append) is False
+    assert slept == []                                    # decide logo: salta em vez de prender a tarefa 10 min

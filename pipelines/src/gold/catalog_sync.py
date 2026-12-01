@@ -29,7 +29,15 @@ UTC = timezone.utc
 G2_HOURS = 26                # as 24 horas do dia anterior, mais folga
 G3_DAYS = 3                  # dias de gold reenviados (um reprocessamento recente também fica certo)
 WAIT_SECONDS = 600           # o OpenMetadata arranca a frio em ~2–4 min (ADR-026 §2); espera-se até 10
+# A janela do OpenMetadata (UTC), a mesma do CronJob `openmetadata-window` da plataforma. Só serve para decidir se vale a
+# pena esperar: com `catchup=False` o Airflow corre na mesma a última noite em falta quando volta (a VM local ligada à
+# tarde, um scheduler reiniciado); fora da janela, com o OpenMetadata desligado, isso salta em vez de falhar.
+WINDOW = ("02:50", "03:25")
 _ERRORS = (urllib.error.URLError, OSError, ValueError, KeyError)
+
+
+def in_window(now: datetime) -> bool:
+    return WINDOW[0] <= now.astimezone(UTC).strftime("%H:%M") < WINDOW[1]
 
 
 @dataclass
