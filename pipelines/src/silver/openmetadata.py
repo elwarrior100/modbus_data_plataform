@@ -3,7 +3,8 @@
 O OpenMetadata não tem conector para o lakeFS, por isso somos nós a empurrar:
 - o catálogo: serviço `lakefs` → base `industrial_lake` → tabelas `bronze.events` e `silver.readings`, com as colunas
   dos contratos (docs/bronze-contract.md, docs/silver-contract.md);
-- a linhagem: bronze.events → (pipeline silver_hourly) → silver.readings;
+- a linhagem: OPC UA (um tópico por ativo) → (pipeline collector-writer) → bronze.events → (pipeline silver_hourly) →
+  silver.readings (o gold acrescenta silver.readings → gold_daily → as 9 tabelas, em gold/openmetadata.py);
 - o G2 como testes de qualidade: um caso de teste por regra (G2-01 … G2-07) na tabela silver, e um resultado por hora.
 
 Tudo é "melhor esforço": se o OpenMetadata estiver em baixo, o silver não falha (o gate que impõe é o hook do lakeFS;
@@ -25,6 +26,8 @@ SERVICE, DATABASE = "lakefs", "industrial_lake"
 BRONZE = f"{SERVICE}.{DATABASE}.bronze.events"
 SILVER = f"{SERVICE}.{DATABASE}.silver.readings"
 PIPELINE_SERVICE, PIPELINE = "airflow-modbus", "silver_hourly"
+OPCUA_SERVICE = "opcua-gateway"                              # a origem: o gateway OPC UA, um tópico por ativo
+INGEST_SERVICE, INGEST_PIPELINE = "modbus-ingest", "collector-writer"
 TEST_DEFINITION = "g2Rule"
 G2_RULES = {
     "G2-01": "completude: minutos da hora com pelo menos uma leitura GOOD, por ativo",
@@ -123,6 +126,38 @@ def ensure_catalog(c: Client) -> None:
                                 "toEntity": {"id": silver["id"], "type": "table"},
                                 "lineageDetails": {"pipeline": {"id": pipeline["id"], "type": "pipeline"},
                                                    "description": "silver_hourly (pipelines/src/silver)"}}})
+    ensure_source(c, bronze["id"])
+
+
+def ensure_source(c: Client, bronze_id: str) -> None:
+    """O primeiro troço da linhagem (PLAN, DoD da Fase 5: OPC UA → bronze → silver → gold): o gateway OPC UA como um
+    serviço de mensagens com um tópico por ativo (o esquema do tópico são os nós OPC UA desse ativo, do mesmo catálogo
+    de tags que a silver usa), e o collector + writer como o pipeline que os leva para o bronze. Idempotente."""
+    from .catalog import load_catalog
+    c.put("/services/messagingServices", {
+        "name": OPCUA_SERVICE, "serviceType": "CustomMessaging",
+        "description": "gateway OPC UA (ot/gateway): a árvore de ativos que o collector subscreve (opc.tcp://…:4840)",
+        "connection": {"config": {"type": "CustomMessaging", "sourcePythonClass": "not.used"}}})
+    c.put("/services/pipelineServices", {
+        "name": INGEST_SERVICE, "serviceType": "CustomPipeline",
+        "description": "ingestão do projeto modbus no cluster (namespace ingest), fora do Airflow",
+        "connection": {"config": {"type": "CustomPipeline", "sourcePythonClass": "not.used"}}})
+    ingest = c.put("/pipelines", {"name": INGEST_PIPELINE, "service": INGEST_SERVICE,
+                                  "description": "collector (subscrições OPC UA → spool Postgres) e writer (spool → bronze "
+                                                 "no lakeFS, um branch por lote, gate G1 antes do merge)"})
+    by_asset: dict[str, list] = {}
+    for t in load_catalog():
+        by_asset.setdefault(t.asset, []).append(t)
+    for asset, tags in sorted(by_asset.items()):
+        fields = [{"name": t.tag, "dataType": "STRING", "description": f"{t.node_id} ({t.kind}{', ' + t.unit if t.unit else ''})"}
+                  for t in tags]
+        topic = c.put("/topics", {"name": asset, "service": OPCUA_SERVICE, "partitions": 1,
+                                  "description": f"nós OPC UA do ativo {asset} (ns=2;s={asset}.*)",
+                                  "messageSchema": {"schemaType": "Other", "schemaText": "", "schemaFields": fields}})
+        c.put("/lineage", {"edge": {"fromEntity": {"id": topic["id"], "type": "topic"},
+                                    "toEntity": {"id": bronze_id, "type": "table"},
+                                    "lineageDetails": {"pipeline": {"id": ingest["id"], "type": "pipeline"},
+                                                       "description": "collector + writer (ingest/)"}}})
     c.put("/dataQuality/testDefinitions", {
         "name": TEST_DEFINITION, "displayName": "Regra do gate G2", "entityType": "TABLE", "testPlatforms": ["Other"],
         "description": "Uma regra do gate G2 (docs/gates-contract.md), avaliada pelo silver_hourly em cada hora",

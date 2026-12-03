@@ -60,3 +60,28 @@ def test_a_repeated_hour_updates_its_results_and_sends_every_rule():
     assert all(path.endswith(f"/{ts}") for method, path, _ in c.calls if method == "PATCH")
     g201 = {op["path"]: op["value"] for op in patches["G2-01"]}
     assert g201["/testCaseStatus"] == "Failed" and "AVISO" in g201["/result"]
+
+
+def test_the_lineage_starts_at_opc_ua_one_topic_per_asset_into_bronze():
+    """DoD da Fase 5: OPC UA → bronze → silver (→ gold). Cada ativo do catálogo de tags é um tópico do gateway OPC UA,
+    com os seus nós no esquema, ligado ao bronze pelo pipeline collector-writer."""
+    from silver.catalog import load_catalog
+
+    class Ids(FakeClient):
+        def call(self, method, path, body=None, content_type="application/json"):
+            super().call(method, path, body, content_type)
+            return {"id": f"id:{path}:{(body or {}).get('name', '')}"}
+
+    c = Ids()
+    om.ensure_catalog(c)
+    topics = {b["name"]: b for m, p, b in c.calls if p == "/topics"}
+    assets = {t.asset for t in load_catalog()}
+    assert set(topics) == assets and all(b["service"] == om.OPCUA_SERVICE for b in topics.values())
+    nodes = {f["description"].split(" ")[0] for b in topics.values() for f in b["messageSchema"]["schemaFields"]}
+    assert nodes == {t.node_id for t in load_catalog()}                     # todos os nós, cada um no seu ativo
+    edges = [b["edge"] for m, p, b in c.calls if p == "/lineage"]
+    from_topics = [e for e in edges if e["fromEntity"]["type"] == "topic"]
+    assert len(from_topics) == len(assets)
+    assert {e["toEntity"]["id"] for e in from_topics} == {"id:/tables:events"}          # todos para o bronze
+    assert {e["lineageDetails"]["pipeline"]["id"] for e in from_topics} == {"id:/pipelines:collector-writer"}
+    assert any(e["fromEntity"]["id"] == "id:/tables:events" and e["toEntity"]["id"] == "id:/tables:readings" for e in edges)
