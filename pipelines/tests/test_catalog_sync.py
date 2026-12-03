@@ -40,7 +40,10 @@ class FakeClient:
             self.existing.add(key)
         if path.startswith("/metadata/types/name/"):
             return {"id": "type-" + path.split("/")[4].split("?")[0], "customProperties": []}
-        return {"id": "id-" + path.rsplit("/", 1)[-1]}
+        name = (body or {}).get("name", "") if isinstance(body, dict) else ""
+        return {"id": "id-" + path.rsplit("/", 1)[-1], "name": name, "fullyQualifiedName": name or path,
+                "columns": [{"name": "availability", "dataType": "DOUBLE"}, {"name": "shift", "dataType": "STRING"}],
+                "data": []}
 
     def put(self, path, body):
         return self.call("PUT", path, body)
@@ -83,7 +86,7 @@ def test_one_pass_sends_g2_g3_the_gold_catalog_and_the_release(lake):
     tables = {b["name"] for m, p, b in c.calls if m == "PUT" and p == "/tables"}
     assert {"events", "readings"} | set(gold_om.DESCRIPTIONS) <= tables       # silver e as 9 tabelas do gold
     assert r.release == rel.current(lake)
-    extensions = [b for m, p, b in c.calls if m == "PATCH" and p.startswith("/tables/")]
+    extensions = [b for m, p, b in c.calls if m == "PATCH" and p.startswith("/tables/") and b[0]["path"] == "/extension"]
     assert extensions and all(b[0]["value"]["release"] == r.release for b in extensions)
 
 
@@ -147,3 +150,24 @@ def test_outside_the_window_one_try_and_no_waiting():
     slept = []
     assert cs.wait_ready(FakeClient(down=True), timeout=0, sleep=slept.append) is False
     assert slept == []                                    # decide logo: salta em vez de prender a tarefa 10 min
+
+
+def test_governance_goes_with_the_catalog_owners_tiers_glossary_and_the_bi_layer(lake):
+    """A governança (gold/governance.py) segue na mesma passagem: duas equipas donas, Tier e PII nas tabelas, o glossário
+    com os termos ligados às colunas, e a camada de BI (vistas serving → dashboard) na linhagem."""
+    from gold import governance as gv
+    c = FakeClient()
+    r = cs.sync(c, lake, NIGHT)
+    assert r.errors == [] and r.governance["terms"] == len(gv.TERMS)
+    teams = {b["name"] for m, p, b in c.calls if p == "/teams"}
+    assert teams == {gv.TEAM_DATA[0], gv.TEAM_OPS[0]}
+    patches = [b for m, p, b in c.calls if m == "PATCH" and p.startswith("/tables/")]
+    tags = {t["tagFQN"] for ops in patches for op in ops if op["path"] == "/tags" for t in op["value"]}
+    assert {"Tier.Tier1", "Tier.Tier2", "Tier.Tier3", "PII.NonSensitive"} <= tags
+    col_terms = {t["tagFQN"] for ops in patches for op in ops if op["path"].startswith("/columns/") for t in op["value"]}
+    assert {"Fabrica.Disponibilidade", "Fabrica.Turno"} <= col_terms          # availability e shift ligados aos termos
+    terms = {b["name"] for m, p, b in c.calls if p == "/glossaryTerms"}
+    assert terms == set(gv.TERMS)
+    edges = [b["edge"] for m, p, b in c.calls if p == "/lineage"]
+    assert sum(e["toEntity"]["type"] == "dashboard" for e in edges) == len(gv.SERVING_VIEWS)   # vistas → dashboard
+    assert {b["name"] for m, p, b in c.calls if p == "/charts"} == set(gv.CHARTS)

@@ -54,7 +54,7 @@ with DAG(
             raise AirflowFailException("o OpenMetadata não respondeu em 10 min: a janela abriu? (om.sh status)")
         r = catalog_sync.sync(c, Lake.from_env(), now)
         print(f"G2: {len(r.g2_hours)} horas ({r.g2_hours[:1]}…{r.g2_hours[-1:]}); G3: {r.g3_days}; "
-              f"catálogo do gold: {r.catalog_day or '-'}; release: {r.release or '-'}")
+              f"catálogo do gold: {r.catalog_day or '-'}; release: {r.release or '-'}; governança: {r.governance or '-'}")
         if r.errors:
             raise AirflowFailException(f"partes por enviar: {r.errors}")
         return {"g2_hours": len(r.g2_hours), "g3_days": r.g3_days, "catalog_day": r.catalog_day, "release": r.release}

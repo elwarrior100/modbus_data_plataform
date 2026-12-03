@@ -6,7 +6,9 @@ mas fora da janela falham em melhor esforço. Esta tarefa corre dentro da janela
 a partir do lakeFS, que é a fonte da verdade:
 - o catálogo da silver e o resultado do G2 de cada hora das últimas `G2_HOURS` horas (as atestações `_gates/g2/…`);
 - o catálogo do gold (do dia mais recente) e o resultado do G3 dos últimos `G3_DAYS` dias (`_gates/g3/…`);
-- a release para onde o `LATEST_STABLE` aponta, nas propriedades das tabelas do gold (cobre rollbacks fora da janela).
+- a release para onde o `LATEST_STABLE` aponta, nas propriedades das tabelas do gold (cobre rollbacks fora da janela);
+- a governança (gold/governance.py): owners, glossário com os termos ligados às colunas, classificação, e a camada de
+  BI (a base serving e o dashboard do Superset) com a linhagem até ao dashboard.
 Tudo idempotente: um resultado que já lá está é atualizado (409 → PATCH, em `push_g2`/`push_g3`), por isso reenviar
 um dia já enviado não duplica nada. 26 horas e 3 dias dão folga a uma noite em que a janela falhe (a seguinte apanha).
 """
@@ -46,6 +48,7 @@ class SyncResult:
     g3_days: list[str] = field(default_factory=list)
     catalog_day: str = ""
     release: str = ""
+    governance: dict = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
 
@@ -112,4 +115,9 @@ def sync(c, lake, now: datetime, *, ref: str = "main", hours: int = G2_HOURS, da
             r.release = tag
     except _ERRORS as error:
         r.errors.append(f"release: {error}")
+    try:                                        # owners, glossário, classificação e a camada de BI (gold/governance.py)
+        from .governance import ensure_governance
+        r.governance = ensure_governance(c)
+    except _ERRORS as error:
+        r.errors.append(f"governança: {error}")
     return r
