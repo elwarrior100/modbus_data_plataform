@@ -423,7 +423,9 @@ competir com o Postgres ou o lakeFS.
 
 Folga recomendada na Oracle: swap de 4 GB e *heap* do OpenSearch reduzido (512 MB se for preciso).
 
-**Regra:** um perfil é um conjunto de recursos do Argo CD, não um `kubectl apply` manual.
+**Regra:** um perfil é um conjunto de recursos do Argo CD, não um `kubectl apply` manual. Um componente ligado por
+horário (o OpenMetadata, ADR-026 §4) também cumpre: o horário é um CronJob no git e o Argo CD ignora só as `replicas`
+desse componente. A única exceção manual é o `om.sh up [horas]`, que expira sozinho.
 
 ---
 
@@ -850,12 +852,16 @@ código e explica-o; ver CLAUDE.md.)*
    - ✅ **Implantado** (projeto `8741773`, plataforma `e1ea6c5`; local 14:05, Oracle 14:26): `gold_daily` às 02:40 nos dois
      clusters; hooks do gold no `industrial-lake` (local 13:00, Oracle 14:28; merges do writer e da silver a passar, lakeFS
      estável); silver local das 14:25 com G2 `pass` e o `bronze_commit` registado (T1).
-   - 🟡 DoD na Oracle: releases a 24 (✅ `gold-v1.0.0_202611240240`), 25 e 26-11 às 02:40; rollback cronometrado;
-     `trace` de uma release.
+   - ✅ DoD na Oracle (05-12): 15 releases (`gold-v1.0.0_202611240240` a `_202612050240`); `trace` da atual até aos 26
+     commits de bronze (uma por hora da janela); **rollback em 0,33 s** para a release anterior aprovada e reposição em
+     0,35 s (pod temporário no cluster, credenciais do Secret; o ponteiro ficou como estava).
    - ✅ (no disco) **OpenMetadata do gold (M1)** e **retenção da silver** (92 dias, só com release de D e D+1; em
      simulação). ADR-019 §8.3. Testes: pipelines 107 + 19 saltados; o M1 provado no OpenMetadata local.
    - ⬜ Ligar `SILVER_APPLY` em fevereiro de 2027, depois de rever o primeiro relatório com dias a sair.
 39. 🟡 (2026-11-23) **Fase 7 começada: ADR-022 aceite (L1, S1, B1, P1) com as condições de uma revisão independente.**
+    **Decisão do Stéphane (03-12):** a revisão de todo o código (era "antes da Fase 8", commit 915a3df) passa para o
+    **fim do projeto**; não trava a Fase 8. Até lá vale a regra de sempre: nada de commits sem ele pedir, exceto
+    commits de correção de um passo já aprovado.
     Caminho live (L1, fecha o que faltava da Fase 3) no disco, por rever. É o trigger na spool que copia cada amostra
     para a hypertable `live.readings` e nunca faz falhar o collector.
    - ✅ Testes: `ingest/tests/test_live.py`, 8 testes contra o TimescaleDB real.
@@ -939,7 +945,73 @@ código e explica-o; ver CLAUDE.md.)*
    - ⚠️ (25-11) Achado pelo dashboard: na Oracle, o MOTOR-01 tem `no_data_s` = 86 400 (cobertura 0) nos dias 22 e
      23-11, com 100 % de leituras GOOD e o sinal `state` com só 3 amostras em 2 dias. O G3 deu `pass` na mesma.
      Investigado: ver o item "MOTOR-01 sem dados" acima e o ADR-024 (29-11: a correção já está neste disco, por rever).
-   - ⬜ Depois: o dashboard executivo, B1 (Superset) e a semana de medição da memória (P1).
+   - 🟡 (01-12) **Dashboard executivo, ADR-026 aceite com condições** (E1 Superset, P2a OpenMetadata por horário, C1
+     Superset como código), com a revisão independente e um passo de poupança de memória pedido pelo Stéphane.
+     Medido pelo revisor: domingo às 05:15 ≈ 88 % do alocável; com o Superset e tudo ligado seria ≈ 95 %, por isso a
+     P2a vem primeiro. O Prometheus só guarda 2 dias: a medição da semana passa a usar uma métrica no OCI. Plano de
+     11 passos no ADR-026 §7. ✅ passo 1 (ADR e PLAN revistos). 🟡 passo 2 (01-12, plataforma `96c9c52`): o `node-health`
+     envia `node_mem_ws_pct` (71,2 % às 11:00) e `node_swap_used_mib` (164) à OCI; alarmes > 90 % e > 1 GiB em `OK`.
+     ⬜ Fecha a 03-12 com 48 h de pontos. 🟡 passo 3 (01-12, plataforma `1fab155`, só no local): o Prometheus deixa
+     de guardar a cópia que o kubelet traz das métricas do API server/etcd/kine (local: `/metrics` do kubelet de
+     21 920 para 3 618 séries; total recolhido de 55 559 para 38 014; regras sem falhas, `job="apiserver"` intacto); o
+     OpenSearch passa a heap de 384m (reindex completo de 1 753 registos sem erros, geração velha no máximo 185 MiB,
+     sem GC completo, 0 reinícios). Mais o lakeFS (`b58e1fd`): a cache em disco de 1 GiB para 100 MiB tira-lhe duas
+     tabelas de 10 M contadores (~96 MiB de heap, visto com pprof na Oracle); local 168 → 65 Mi, `silver_hourly` igual
+     (13 s). ⬜ Na Oracle depois de fechar o passo 2, medindo antes e depois.
+     ✅ passo 4 (01-12, plataforma `73c5560` + `3e4aa8b`, só no local): CronJob `openmetadata/openmetadata-window`
+     a cada 5 min (janela 02:50–03:25 UTC, ou um `scripts/om.sh up [horas]` com validade), Argo CD a ignorar as
+     réplicas. Testado: desce os dois; sincronização forçada deixa-os a 0 com as apps `Synced`/`Healthy`; o PVC fica;
+     `om.sh up 1` sobe em 1 min 51 s; token do bot válido e pesquisa com as 11 tabelas depois de religar; uma
+     validade vencida desce sozinha. Desvio ao revisor: em vez da imagem `kubectl` (sem shell), o Python da imagem
+     `oci-cli` já fixada pelos jobs de `ops`, a falar com a API (permissões só ao `scale` dos dois, por nome).
+     ✅ passo 5 (01-12, projeto `bbae573` + `79b045f`, plataforma `8d7d706` + `f32ced6`): DAG `catalog_sync` às 03:05 (`gold/catalog_sync.py`)
+     reenvia do lakeFS o G2 das últimas 26 h, o catálogo e o G3 dos últimos 3 dias e a release do `LATEST_STABLE`;
+     idempotente; falha se o OpenMetadata não responder em 10 min na janela. Local: com o OpenMetadata desligado falha
+     aos 10 min 5 s; ligado, envia em 10 s (as 5 horas de G2 que o lake local tem; sem G3 nem ponteiro, a VM não está
+     ligada às 02:40); o `silver_hourly` com o OpenMetadata desligado demora 8 s (antes 10–13 s). Achado no teste: com
+     `catchup=False` o Airflow corre logo a última noite em falta (VM ligada à tarde, scheduler reiniciado), fora da
+     janela, e falhava aos 10 min. Corrigido (`79b045f`): fora da janela só envia se o OpenMetadata responder logo;
+     senão salta (skipped, provado: 6 s, execução `success`). 9 testes.
+     ✅ passo 7 (01-12, plataforma `f269414`…`edda7e3`, só no local; §8 do ADR-026: S3, manifests e imagem nossos).
+     Imagem `superset` na CI de imagens: base oficial `6.1.0-py312` + driver do Postgres; as 16 vulnerabilidades
+     críticas da imagem oficial corrigidas, nenhuma aceite (Pillow 13.0.0 — a que o `master` do Superset fixa, exige
+     Python ≥ 3.11 —, PyJWT, brotli, certifi, brotli/perl do Debian, cabeçalhos do kernel e `uv` removidos). Medido:
+     pico do pod 221 Mi com o `db upgrade`/`init` (init 13 s, pronto 4 s depois), 220 Mi parado; request 256 Mi,
+     limite 768 Mi. `superset_reader`: vê `gold`; `serving` e `quality` dão permission denied; sem acesso a outras
+     bases; timeout 30 s. Teste de fumo pela API (ligação, dataset, gráfico, dashboard): dados em 0,04 s, páginas 200,
+     objetos apagados. Achados: o Service `superset` injetava `SUPERSET_PORT=tcp://…` (`enableServiceLinks: false`).
+     Para o passo 8: o lake local não tem gold (a VM não está ligada às 02:40) — é preciso correr o `gold_daily`
+     à mão para ter dados a comparar.
+     ✅ passo 8 (01–03-12, plataforma `b3b5012`, só no local): `scripts/modbus-superset-dashboard.py`
+     (métricas do §1.1, datasets com o `dim_asset` por (release, asset_id), 7 gráficos, filtros Período/Ativo/Turno)
+     constrói no Superset local e exporta para `platform/k8s/superset/assets/modbus/` (uuids estáveis, password
+     mascarada, `type: assets`); `import-job.yaml` (PostSync, `ImportAssetsCommand`, password do cofre) e
+     `kustomization.yaml`; a CI ignora `assets/` no kubeconform e falha com uma password por mascarar (provado).
+     Dados: uma semana SIMULADA (2–8-11, 7 releases) no `serving` local, com o código do `serve` (apagar no fim).
+     Verificado: importar 2× não duplica (1 dashboard, 7 gráficos, 2 datasets, 1 ligação); uma métrica mudada no
+     YAML chega ao Superset e repor o YAML repõe-na; `scripts/modbus-superset-check.py`: 8 casos (semana por ativo e
+     no total, um turno de cada ativo contra as colunas do próprio gold, o dia incompleto 01-11), 0 diferenças; os 7
+     gráficos devolvem dados. Achados: o export escreve `type: Dashboard` (o importador exige `assets`); os gráficos
+     feitos pela API não traziam `query_context` (acrescentado). Depois do commit: objetos apagados à mão, o hook
+     PostSync do Argo CD reimportou-os sozinho (1/7/2/1), a comparação deu de novo 0 diferenças, CI verde. A semana
+     simulada fica no `serving` local até o Stéphane ver o dashboard; depois apaga-se.
+     ✅ passo 2 (03-12): 60 h de `node_mem_ws_pct` na OCI (70,3–77,6 %), swap 100–176 MiB, alarmes em `OK` (sem domingo:
+     fica para o passo 11).
+     🟡 passos 3 e 6 na Oracle (03-12 22:1x, promoção `4171430..b3b5012`, autorizada): 19 apps `Synced`/`Healthy`; a
+     janela desligou o OpenMetadata e o OpenSearch às 22:20; nó de **8 109 Mi (74 %) para 5 427 Mi (49 %)** fora da
+     janela (−2,6 GiB; o revisor previa ~2,1). Antes: Prometheus 67 767 séries (24 495 do `/metrics` do kubelet),
+     OpenSearch heap 309/512 MiB, lakeFS 458 Mi. ⬜ Medir o depois do Prometheus e do lakeFS; 2 noites (04 e 05-12):
+     OpenMetadata pronto na janela, `catalog_sync` com sucesso, G2 das 24 h no catálogo, token válido, 0 alarmes.
+     ✅ (03-12) **Linhagem desde a origem** (DoD da Fase 5): o gateway OPC UA no catálogo (serviço de mensagens
+     `opcua-gateway`, um tópico por ativo com os seus nós) → pipeline `modbus-ingest.collector-writer` → `bronze.events`
+     → `silver_hourly` → `silver.readings` → `gold_daily` → as 9 tabelas. Provado no OpenMetadata local; projeto
+     `f17d2f7`, plataforma `a748acb`, promovido à Oracle (chega ao catálogo na `catalog_sync` das 03:05).
+     ✅ (03-12) **Governança completa** (Fase 5, além do DoD): equipas donas ("Dados industriais (modbus)" nos dados,
+     "Operação da fábrica" no glossário e no dashboard), Tier1/2/3 e PII.NonSensitive, glossário "Fabrica" (12 termos
+     com as fórmulas do ADR-026 §1.1, ligados às colunas do gold), e a camada de BI no catálogo (vistas `serving` e o
+     dashboard do Superset com os 7 gráficos): a linhagem vai do OPC UA ao dashboard. Aplicada todas as noites pela
+     `catalog_sync` (`gold/governance.py`). Projeto `72746b9`, plataforma `8ce3955`, Oracle: 14/14 tabelas com owner e
+     Tier, glossário com 12 termos, dashboard com owner.
 40. 🟡 (2026-12-03) **Fase 8 planeada: ADR-027** (por rever). Escolhas aceites pelo Stéphane: histórico gerado offline
     com o simulador (`ml-history`) + `drift` agendado na Oracle para validar ao vivo; T1 avaria nas próximas 6 h (recall
     com ≤ 1 falso/ativo/semana, baseline: limiar de vibração) e T2 temperatura da hora seguinte (MAE, 3 baselines);
@@ -954,3 +1026,7 @@ código e explica-o; ver CLAUDE.md.)*
     **Passo 8 (05-12, no local):** inferência de hora a hora (`ml_hourly`, gold provisório com o mesmo código),
     modelos aprovados no lakeFS (`ml/models/*/APPROVED`), `ml.predictions` no Postgres → dashboard executivo, linhagem
     no OpenMetadata. Falta a imagem nova (CI no `main`) para a DAG correr; depois o passo 9.
+    **Passo 9 (05-12):** G3-06 com a pergunta nova (mediana do dia fora do normal das 4 semanas, nas horas a funcionar;
+    0 avisos em 45 dias com avarias); simulador ao vivo no mundo do treino (`VARIABLE=1`, `RANDOM_FAULTS`, trips 0,15,
+    diário `/truth`); `ml_hourly` a correr no local; modelos aprovados no lake da Oracle; Superset com destino à Oracle.
+    Validação ao vivo (passo 10) a acumular-se em `ml.validation` a partir daqui.
