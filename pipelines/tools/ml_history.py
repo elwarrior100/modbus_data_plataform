@@ -387,14 +387,16 @@ def generate(days: int = DAYS, seed: int = SEED, *, start: datetime = START, lak
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--days", type=int, default=DAYS)
-    ap.add_argument("--seed", type=int, default=SEED)
-    ap.add_argument("--tag", default=TAG)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--tag", default=None)
     ap.add_argument("--dry-run", action="store_true", help="só em memória: não envia nada para o lakeFS")
     ap.add_argument("--holdout", action="store_true", help="o histórico de validação (semente 28, repositório ml-holdout)")
     args = ap.parse_args()
     repository = REPOSITORY
-    if args.holdout:
-        args.seed, args.tag, repository = HOLDOUT["seed"], HOLDOUT["tag"], HOLDOUT["repository"]
+    if args.holdout:        # o histórico de validação; --seed/--tag dão um novo (um holdout só se abre uma vez)
+        args.seed, args.tag = args.seed or HOLDOUT["seed"], args.tag or HOLDOUT["tag"]
+        repository = HOLDOUT["repository"]
+    args.seed, args.tag = args.seed if args.seed is not None else SEED, args.tag or TAG
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     for noisy in ("silver", "gold", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

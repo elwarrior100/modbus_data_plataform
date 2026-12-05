@@ -319,4 +319,28 @@ A medição da semana (ADR-026 passo 11) passa a incluir estes pods.
    arranque e o coletor fecha nessa hora os episódios que um reinício cortou (`cut_by_restart`). **Avisos que ficam:**
    um deploy do `ot-edge` reinicia o simulador e corta os wear/bias a meio (a validação do T4/T5 ao vivo sofre);
    ao vivo não há `noise_burst`/`spike`/`sensor_stuck` ao acaso; a VM passa de 1 trip por dia para 0,15 (o do histórico).
+   **T4 e T5 — melhorados no v3 e critérios para um 2.º holdout (05-12, fixados ANTES de o gerar):** o 1.º holdout já
+   foi aberto, por isso os números novos do T4 e do T5 vêm de `ml-holdout-v2` (semente 29, o mesmo repositório
+   `ml-holdout`, tag nova; corrido uma vez). Afinado no v3: T5 com **resíduos estruturados** (para cada sensor X, os
+   modelos dos vizinhos SEM X; "X descalibrado" só se X passa o limiar e os modelos sem X ficam normais) — no v3 os
+   falsos passaram de 213 para 113 (o caudal contagiado pela pressão: 127 → 27), 7/7 com 2,4 dias; T4 sem mudanças.
+   Critérios: **T4** — atraso médio com o MESMO orçamento de avisos falsos (o limiar de cada um escolhido no teste para
+   ≤ 1 aviso falso/ativo/mês; `mesmo_orcamento`), passa se o do modelo for menor com recall não menor (no v3: chiller
+   1,5 vs 3,0 dias, bomba 2,0 vs 16,5, motor 6,8 vs 6,8). **T5** — como no §7 (mais episódios do que o G2 e ≤ 1 aviso
+   falso/sensor/mês com o limiar escolhido no treino).
+   **Implantado (05-12):** local (plataforma `79bc380`, `2b4b4a0`, `600da24`) e **Oracle** (`promote-oracle.sh 600da24`,
+   20:41 UTC, com uma silver das :25 já feita, para a imagem nova chegar antes da 1.ª hora com `ambient_temp`):
+   `ml_hourly` a correr de hora a hora; `ot-edge` com `VARIABLE=1`, `RANDOM_FAULTS="drift=1,wear=1,sensor_bias=1"` e
+   trips 0,15; coletor com 30 variáveis; modelos T1/T2 publicados e aprovados no lake da Oracle como `v1` (cópia exata
+   da `v2` local, sha256 no cartão; pod temporário com as credenciais do Secret, nada lido fora do cluster); Superset na
+   Oracle com o dashboard e os gráficos do ML (`superset.100.108.9.15.sslip.io` a responder; o nome Tailscale espera
+   pelo `svc:superset` na consola). Memória da Oracle depois: 57 % (era 53 %). Nota: o `ml-holdout-v2` (como o v1)
+   guarda o gold só 8 dias, por isso nele o G3-06 tem no máximo 7 dias de referência e avisou em 29 dias; na produção
+   o gold fica e a referência é de 28 dias (o ensaio de 45 dias com 29 dias de gold: 0 avisos).
+   **Auditoria de leakage ao modelo inteiro (05-12, `python -m ml.audit`):** corte a 15-04 no `ml-history-v3`;
+   estragado tudo o que vem depois (features por hora e por dia trocadas por lixo; a verdade mudada — os cenários
+   futuros deixam de existir, os que decorriam nunca acabam — e as etiquetas recalculadas dela): **0 de 20 355
+   decisões anteriores ao corte mudaram** (alarmes do T1, avisos do T4 e do T5). A 1.ª passagem acusou 214: eram do
+   diagnóstico "com o mesmo orçamento", que escolhe o limiar com o teste inteiro de propósito (só para comparar) e que
+   o espião da auditoria apanhava; desligado na auditoria.
 10. **Validação ao vivo** (~1 mês, pode correr em paralelo com a Fase 9) e fecho do DoD da Fase 8.

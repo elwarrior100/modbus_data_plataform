@@ -259,6 +259,15 @@ def _t4_normal(rows: list[dict], now, known: list[tuple]) -> list[dict]:
     return [r for r in rows if r["as_of"] <= now and not _known_bad(r["start_utc"], r["as_of"], known, now)]
 
 
+def _t4_at_budget(rows: list[dict], score: dict, episodes: list, negative) -> dict:
+    """Só para comparar: o limiar que, NO TESTE, dá no máximo 1 aviso falso por mês de dias negativos, e o atraso e os
+    apanhados que daí saem (a mesma ideia do `_at_budget` do T1)."""
+    neg = [score[r["as_of"]] for r in rows if negative(r)]
+    thr = b.threshold_for_budget(neg, int(len(neg) / 30))
+    days = [(r["as_of"], score[r["as_of"]] > thr, negative(r)) for r in rows]
+    return {k: v for k, v in _summary(b.episode_evaluate(days, episodes), "d").items() if k != "por_evento"}
+
+
 def _theil_sen(xs: list[float], ys: list[float]) -> float | None:
     slopes = [(ys[j] - ys[i]) / (xs[j] - xs[i]) for i in range(len(xs)) for j in range(i + 1, len(xs)) if xs[j] != xs[i]]
     return float(np.median(slopes)) if slopes else None
@@ -321,6 +330,13 @@ def t4_model(ds: Dataset) -> dict:
         episodes = [(_ts(t["start"]), _ts(t["end"])) for t in ds.truth
                     if t["asset"] == asset and t["kind"] == "wear" and _ts(t["start"]) >= test0]
         res = b.episode_evaluate(days, episodes)
+        # a comparação justa (critério do T4 fixado a 05-12, antes do 2.º holdout): o modelo e o baseline (KPI baixo)
+        # com o MESMO orçamento de avisos falsos, escolhido no teste (≤ 1 por ativo e por mês)
+        test = [r for r in rows if r["as_of"] > test0]
+        neg = lambda r: not r["wear_active"] and not r["t4_ignore"]  # noqa: E731
+        out.setdefault("mesmo_orcamento", {})[asset] = {
+            "modelo": _t4_at_budget(test, {r["as_of"]: score.get(r["as_of"], -math.inf) for r in test}, episodes, neg),
+            "baseline": _t4_at_budget(test, {r["as_of"]: -r["kpi"] for r in test}, episodes, neg)}
         # o que o aviso diz: quanto já piorou (o desvio no dia do aviso) e a que ritmo (Theil–Sen da última semana)
         for ev in res.per_event:
             if ev["caught"]:
@@ -343,74 +359,93 @@ def t4_model(ds: Dataset) -> dict:
 T5_EXCLUDE = ("power_kw", "current", "motor_current", "vibration_rms")
 
 
-def _t5_cols(ds: Dataset, asset: str, signal: str) -> list[str]:
+def _t5_cols(ds: Dataset, asset: str, signal: str, without: str | None = None) -> list[str]:
     """Os outros sinais do ativo (só as médias da hora: as janelas de 24 h do próprio sinal deixavam a descalibração
-    entrar no "esperado") e o contexto do instante."""
+    entrar no "esperado") e o contexto do instante; `without`: um sensor a deixar de fora (resíduos estruturados)."""
     from .features import SIGNALS
-    return [s for s in SIGNALS[asset] if s != signal and s not in T5_EXCLUDE] + ["plant_ambient", "hour_local", "weekday"]
+    return [s for s in SIGNALS[asset] if s not in (signal, without) and s not in T5_EXCLUDE] + \
+        ["plant_ambient", "hour_local", "weekday"]
 
 
-def t5_model(ds: Dataset) -> dict:
+def _t5_track(ds: Dataset, asset: str, hourly: list[dict], signal: str, start, end, without: str | None = None):
+    """O resíduo de `signal` (fração do intervalo), sempre de um modelo que não viu a hora (blocos walk-forward), a sua
+    EWMA de 24 h e o limiar de cada ronda (≤ 1 aviso por mês nas horas limpas do treino, ≥ T5_MIN_FRAC)."""
+    cols = _t5_cols(ds, asset, signal, without)
+    rows = [r for r in hourly if r["run_frac"] >= T5_MIN_RUN and r[signal] is not None]
+    known = _episodes(ds, asset, ("sensor_bias", "noise_burst"), (signal,))
+    clean = lambda r, now: not _known_bad(r["hour_utc"], r["as_of"], known, now)  # noqa: E731
+    lo, hi = RANGES[(asset, signal)]
+    resid = {}
+    for c0, c1 in _blocks(start, end):
+        train = [r for r in rows if r["as_of"] <= c0 and clean(r, c0)]
+        model = _hgb("reg").fit(_matrix(train, cols), np.array([r[signal] for r in train]))
+        block = [r for r in rows if c0 <= r["hour_utc"] < c1]
+        if block:
+            for r, p in zip(block, model.predict(_matrix(block, cols))):
+                resid[r["hour_utc"]] = (r[signal] - float(p)) / (hi - lo)
+    ew, alpha, ewma = 0.0, 2 / (T5_EWMA_H + 1), {}
+    for r in rows:
+        if r["hour_utc"] in resid:
+            ew = alpha * resid[r["hour_utc"]] + (1 - alpha) * ew
+            ewma[r["hour_utc"]] = ew
+    thr = []
+    for w0, _ in folds(start, end):
+        neg = [abs(ewma[r["hour_utc"]]) for r in rows if r["as_of"] <= w0 and r["hour_utc"] in ewma and clean(r, w0)]
+        thr.append(max(T5_MIN_FRAC, b.threshold_for_budget(neg, int(len(neg) / 720))))
+    return ewma, thr
+
+
+def t5_model(ds: Dataset, *, structured: bool = True) -> dict:
+    """ISOLAMENTO por resíduos estruturados (05-12): o "esperado" de um sensor vem dos outros, por isso um sensor
+    descalibrado faz os vizinhos parecerem errados (no v3, a pressão de saída descalibrada pôs o caudal a avisar 6 dias
+    seguidos). Para cada sensor X, além do modelo dele, há para cada vizinho Y um modelo de Y SEM X nas entradas. "X está
+    descalibrado" numa hora exige: o resíduo de X passa o limiar E nenhum dos modelos sem X passa o seu (se fosse outro
+    o culpado, os modelos que deixam X de fora continuavam a ver o desvio). Entre os que passam, avisa o que mais passa.
+    `structured=False`: o isolamento simples (só "o que mais passa o limiar"), para comparar."""
     out = {"sensors": {}}
     total = b.EventResult()
     for asset in ASSETS:
         hourly = sorted(ds.hourly[asset].to_pylist(), key=lambda r: r["hour_utc"])
         state = {(r["hour_utc"], r["signal"]): r for r in ds.t5[asset].to_pylist()}
         start, end = hourly[0]["hour_utc"], hourly[-1]["hour_utc"] + H1
-        test0 = folds(start, end)[0][0]
-        per_signal = {}
-        for signal in T5_SIGNALS[asset]:
-            cols = _t5_cols(ds, asset, signal)
-            rows = [r for r in hourly if r["run_frac"] >= T5_MIN_RUN and r[signal] is not None]
-            known = _episodes(ds, asset, ("sensor_bias", "noise_burst"), (signal,))
-            clean = lambda r, now, known=known: not _known_bad(r["hour_utc"], r["as_of"], known, now)  # noqa: E731
-            # o resíduo relativo ao intervalo do sensor, sempre de um modelo que não viu a hora
-            lo, hi = RANGES[(asset, signal)]
-            resid = {}
-            for c0, c1 in _blocks(start, end):
-                train = [r for r in rows if r["as_of"] <= c0 and clean(r, c0)]
-                model = _hgb("reg").fit(_matrix(train, cols), np.array([r[signal] for r in train]))
-                block = [r for r in rows if c0 <= r["hour_utc"] < c1]
-                if block:
-                    for r, p in zip(block, model.predict(_matrix(block, cols))):
-                        resid[r["hour_utc"]] = (r[signal] - float(p)) / (hi - lo)
-            # a média móvel exponencial do resíduo (24 h), só para a frente; o score é o seu valor absoluto em sd
-            ew, alpha, ewma = 0.0, 2 / (T5_EWMA_H + 1), {}
-            for r in rows:
-                if r["hour_utc"] in resid:
-                    ew = alpha * resid[r["hour_utc"]] + (1 - alpha) * ew
-                    ewma[r["hour_utc"]] = ew
-            thr_by_fold = []
-            for w0, _ in folds(start, end):
-                neg = [abs(ewma[r["hour_utc"]]) for r in rows if r["as_of"] <= w0 and r["hour_utc"] in ewma and clean(r, w0)]
-                # ≤ 1 por mês (720 h), e nunca abaixo de T5_MIN_FRAC do intervalo (a precisão típica de um sensor; com
-                # pouco treino o orçamento dava limiares de 0,01 % e avisava por tudo)
-                thr_by_fold.append(max(T5_MIN_FRAC, b.threshold_for_budget(neg, int(len(neg) / 720))))
-            per_signal[signal] = (ewma, thr_by_fold)
-        # ISOLAMENTO (05-12): o "esperado" de um sensor vem dos outros, por isso um sensor descalibrado faz os vizinhos
-        # parecerem errados também (no v3, a pressão de saída descalibrada pôs o caudal a avisar 6 dias seguidos). Numa
-        # hora, só pode avisar o sensor que mais passa o seu limiar (|EWMA| ÷ limiar): o culpado mais provável.
-        ratio: dict = {}
-        for i, (w0, w1) in enumerate(folds(start, end)):
-            for signal, (ewma, thr) in per_signal.items():
-                for h, e in ewma.items():
-                    if w0 <= h < w1:
-                        ratio.setdefault(h, {})[signal] = abs(e) / thr[i]
-        for signal, (ewma, thr) in per_signal.items():
+        test_folds = folds(start, end)
+        test0 = test_folds[0][0]
+        sensors = T5_SIGNALS[asset]
+        full = {s: _t5_track(ds, asset, hourly, s, start, end) for s in sensors}
+        without = {(y, x): _t5_track(ds, asset, hourly, y, start, end, without=x)
+                   for x in sensors for y in sensors if y != x} if structured else {}
+
+        def ratio(track, h, i):
+            ewma, thr = track
+            return abs(ewma[h]) / thr[i] if h in ewma else 0.0
+
+        fired_at: dict = {}
+        for i, (w0, w1) in enumerate(test_folds):
+            for h in {h for s in sensors for h in full[s][0] if w0 <= h < w1}:
+                cands = {}
+                for x in sensors:
+                    rx = ratio(full[x], h, i)
+                    if rx <= 1.0:
+                        continue
+                    if structured and any(ratio(without[(y, x)], h, i) > 1.0 for y in sensors if y != x):
+                        continue                       # sem X os vizinhos continuam a desviar-se: X não é o culpado
+                    cands[x] = rx
+                if cands:
+                    fired_at[h] = max(cands, key=cands.get)
+        for signal in sensors:
             hours = []
             for r in hourly:
                 if r["hour_utc"] < test0:
                     continue
                 st = state[(r["hour_utc"], signal)]
-                rs = ratio.get(r["hour_utc"], {})
-                fired = rs.get(signal, 0.0) > 1.0 and rs[signal] == max(rs.values())
-                hours.append((r["as_of"], fired, not st["bias_active"] and not st["noise_active"]))
+                hours.append((r["as_of"], fired_at.get(r["hour_utc"]) == signal,
+                              not st["bias_active"] and not st["noise_active"]))
             episodes = [(_ts(t["start"]), _ts(t["end"])) for t in ds.truth if t["asset"] == asset
                         and t["kind"] == "sensor_bias" and t["params"].get("signal") == signal and _ts(t["start"]) >= test0]
             res = b.episode_evaluate(hours, episodes)
             if episodes or res.false_alarms:
                 out["sensors"][f"{asset}.{signal}"] = {**_summary(res, "d"),
-                                                       "limiar_frac_intervalo": [round(float(x), 5) for x in thr]}
+                                                       "limiar_frac_intervalo": [round(float(x), 5) for x in full[signal][1]]}
             total.add(res)
     out["total"] = _summary(total, "d")
     return out
@@ -433,7 +468,7 @@ def _importance(model, rows, cols, kind: str, top: int = 8) -> dict | None:
 
 
 TASKS = {"T1": ("modelo: HistGradientBoosting", t1_model), "T2": ("modelo: HistGradientBoosting (variação)", t2_model),
-         "T4": ("modelo: potência esperada + mediana de 3 dias", t4_model), "T5": ("modelo: valor esperado + EWMA do resíduo", t5_model)}
+         "T4": ("modelo: potência esperada + mediana de 3 dias", t4_model), "T5": ("modelo: valor esperado + EWMA + resíduos estruturados", t5_model)}
 
 
 def run(lake, ref: str, *, log_mlflow: bool = True, ds: Dataset | None = None) -> dict:
