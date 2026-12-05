@@ -343,4 +343,12 @@ A medição da semana (ADR-026 passo 11) passa a incluir estes pods.
    decisões anteriores ao corte mudaram** (alarmes do T1, avisos do T4 e do T5). A 1.ª passagem acusou 214: eram do
    diagnóstico "com o mesmo orçamento", que escolhe o limiar com o teste inteiro de propósito (só para comparar) e que
    o espião da auditoria apanhava; desligado na auditoria.
+   **Resultado no 2.º holdout (`ml-holdout-v2`, semente 29, código `500b9f9`, corrido uma vez, 05-12):**
+   **T4 passa** no critério declarado (mesmo orçamento, ≤ 1 aviso falso/ativo/mês): chiller 4,5 vs 9,0 dias, motor
+   2,0 vs 4,0, bomba 5,2 vs 6,2, 6/6 nos dois; com o limiar do treino o modelo dá 5/6 com 0,16 avisos falsos/mês contra
+   o baseline 6/6 com 3,05/mês (fora do orçamento). **T5 não passa**: 9/9 contra 0/9 do G2, 3,5 dias de atraso, mas 2,4
+   avisos falsos/sensor/mês (o orçamento é 1); o contágio entre sensores já não é a causa principal (resíduos
+   estruturados), ficam os sinais que derivam com a estação. T1 e T2 confirmam-se (T1 com o mesmo orçamento: bomba
+   3,9 vs 3,4 h, motor 3,8 vs 3,0 h; T2 0,63/0,89 °C vs naive 1,57/1,92). **Resumo da Fase 8 no backtest: T1, T2 e T4
+   batem o baseline; o T5 deteta o que o G2 não vê, mas com avisos falsos a mais — fica fora da produção.**
 10. **Validação ao vivo** (~1 mês, pode correr em paralelo com a Fase 9) e fecho do DoD da Fase 8.
