@@ -226,6 +226,24 @@ A medição da semana (ADR-026 passo 11) passa a incluir estes pods.
      baseline nas mesmas linhas. T4 — atraso médio menor, com ≤ 1 aviso falso/ativo/mês no teste, episódio a
      episódio. T5 — deteta mais episódios do que o G2 **e** ≤ 1 aviso falso/sensor/mês no teste (o orçamento é
      critério, não nota). Com tão poucos episódios no T4/T5, cada um é reportado um a um.
+   **Resultado oficial (05-12, commit `66bf0c3`, histórico de validação `ml-holdout-v1` corrido UMA vez; proveniência
+   confirmada: regenerar a partir do commit dá a mesma verdade, sha 153ca32b no v3 e 62488cc2 no holdout):**
+   | | Baseline (holdout) | Modelo (holdout) | Critério fixado antes | Passa? |
+   |---|---|---|---|---|
+   | T1 | B1 71/71, 3,2 h, 1,21 falsos/sem | 71/71, 3,9 h, 1,52 falsos/sem | antecedência com o mesmo orçamento | **sim**: bomba 3,8 h vs 3,2 (36/36 vs 35/36), motor 3,9 h vs 3,4 (35/35 vs 33/35) |
+   | T2 | naive 1,51 / 1,86 °C | **0,61 / 0,78 °C** | MAE menor do que o melhor baseline | **sim** (−59 % / −58 %) |
+   | T4 | 5/5, 3,2 d, 2,3 falsos/mês | 5/5, 4,0 d, **0 falsos** | atraso médio menor com ≤ 1 falso/mês | **não**: o modelo fica dentro do orçamento e o baseline não, mas o baseline é mais rápido em média (chiller 1,5 d à custa de 5,7 falsos/mês; motor 3,4 d modelo vs 4,9; bomba igual 3,1) |
+   | T5 | G2 0/10 | 8/10, 4,2 d, 1,8 falsos/sensor·mês | mais episódios do que o G2 e ≤ 1 falso/mês | **não** (falha o orçamento) |
+   No v3 (onde se afinou): T1 73/73 3,8 h vs 72/73 3,2 h; T2 −60/−55 %; T4 5/6 3,6 d 0,7 falsos/mês vs 6/6 6,9 d
+   5,0/mês; T5 7/7 4,4 falsos/mês. **DoD 1 cumprido** (T1 e T2 batem o baseline na métrica declarada, num histórico
+   que não foi usado para afinar). T4 e T5 ficam como estão, sem afinar a ver o holdout: o T4 precisaria de um
+   critério com o mesmo orçamento (como o T1) — a decidir antes de um novo holdout; o T5 precisa de resíduos
+   estruturados (um modelo por sensor suspeito, sem ele nas entradas: um sensor descalibrado faz os vizinhos parecerem
+   errados — o isolamento simples por "quem passa mais o limiar" só baixou os falsos de 222 para 213 no v3).
+   **DoD 4 no holdout (05-12):** `--reproduce` dos 4 runs do `ml-holdout-v1` com o código em `66bf0c3`: o
+   `resultado.json` inteiro (métricas, limiares e eventos) é igual nas 4 tarefas. Os runs ficaram com o `code_commit`
+   "por commitar" porque a função olhava para o repositório inteiro (o PLAN e o livro estavam por commitar); verificado
+   à mão que `pipelines/`, `ot/` e `ingest/` estavam limpos, e corrido com `--force`. Corrigido a seguir.
    **DoD 4 (05-12):** `python -m ml.models --reproduce <run_id>` nos 4 runs (T1 31c26cf4, T2 4c985955, T4 f2868d92,
    T5 0a242bdf): lê a tag do run, confirma que ainda aponta para o mesmo commit, retreina e compara — 119 métricas,
    **0 diferentes**. (O `code_commit` dos runs ainda diz "alterações por commitar": repetir depois do commit.)

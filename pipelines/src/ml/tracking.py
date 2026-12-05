@@ -37,7 +37,9 @@ def code_commit() -> str:
     here = Path(__file__).resolve().parent
     try:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True, check=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=here.parents[2], capture_output=True,
+        # só o código que treina (pipelines/): um documento por commitar noutro sítio do repositório não muda o treino
+        # (antes olhava para o repositório inteiro, e os runs do holdout de 05-12 ficaram marcados por causa do PLAN)
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=here.parents[1], capture_output=True,
                                text=True, check=True).stdout.strip()
         return head + ("+alterações por commitar" if dirty else "")
     except (OSError, subprocess.CalledProcessError):
