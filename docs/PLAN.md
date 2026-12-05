@@ -285,7 +285,7 @@ Cliente Modbus → servidor OPC UA com address space modelado por ativo, `Engine
 **DoD:** UaExpert navega a árvore de ativos; subscription com deadband entrega alterações;
 desligar o simulador faz as variáveis passarem a `BAD` em segundos.
 
-### Fase 3 — Ingestão e bronze (Write)  🟡 implementada, DoD parcial (2026-11-08)
+### Fase 3 — Ingestão e bronze (Write)  ✅ concluída (DoD: 24 h sem perda na Oracle desde 14-11, G1 provado a 21-11, caminho *live* medido a 23-11: mediana 1,97 s)
 Collector OPC UA (subscriptions, reconnect com backoff, spool local durável), writer que
 abre branch lakeFS, escreve bronze particionado e faz commit. Gate G1. Caminho live para
 Timescale em paralelo.
@@ -327,7 +327,7 @@ reprocessar a mesma partição duas vezes não altera contagens; uma falha a mei
 > `lake_housekeeping` (diário, em simulação até rever o primeiro relatório; ver ADR-007).
 > Por fazer, fora do DoD: GC de objetos órfãos do lakeFS (precisa de Spark; só se o armazenamento o justificar).
 
-### Fase 5 — Governança e gates  🟢 DoD cumprido no cluster local (2026-11-21); falta levar o catálogo à Oracle
+### Fase 5 — Governança e gates  ✅ concluída (DoD no local a 21-11; catálogo, linhagem OPC UA → dashboard e governança na Oracle, `catalog_sync` noturno)
 
 > **DoD provado (21-11, cluster local):**
 > - **`spike`:** PUMP-01.bearing_temp a 500 °C durante 30 s, às 19:10. A hora das 19 teve AVISO do G2-03, o merge passou
@@ -351,7 +351,7 @@ hooks* do lakeFS a impor o resultado.
 injetar `spike` gera `warn` e o merge passa; ambos ficam com histórico visível no
 OpenMetadata; a linhagem no catálogo mostra o caminho OPC UA → bronze → silver → gold.
 
-### Fase 6 — Gold + release tagging (Publish)  🟡 em curso (2026-11-22): ADR-019 decidido; Fase 6a (sinais novos) no disco, por rever
+### Fase 6 — Gold + release tagging (Publish)  ✅ concluída (2026-12-05: DoD na Oracle — 15 releases, trace até ao bronze, rollback em 0,33 s)
 
 > **ADR-019 (escolhas do Stéphane, 22-11):** gold K3 (tudo do §5.4 com a tabela ao minuto), gold diário às 02:40 UTC com
 > uma release por dia, `LATEST_STABLE` como ficheiro no `main` imposto por hook, G3 com 6 regras e 3 hooks, manifest
@@ -363,7 +363,7 @@ Agregados de negócio, dimensões, KPIs, mecanismo de release (tag lakeFS + mani
 **DoD:** existem ≥3 releases; um rollback é executado e demonstrado em <1 min; a partir do
 manifest consegue-se reconstruir que commit de bronze originou uma release.
 
-### Fase 7 — BI + dashboard live
+### Fase 7 — BI + dashboard live  🟡 tudo implantado (Grafana live, dashboard de qualidade, Superset na Oracle); falta o DoD de negócio (o Stéphane responde sem SQL) e a latência medida na Oracle
 Sync gold→Postgres/Timescale a partir de `LATEST_STABLE`, Grafana operacional (latência
 ponta-a-ponta <5 s), Superset com camada semântica sobre gold, dashboard executivo de KPIs,
 dashboard de qualidade.
@@ -371,7 +371,7 @@ dashboard de qualidade.
 de negócio ("consumo específico da bomba por turno") sem SQL ad-hoc; a latência é **medida**,
 não estimada.
 
-### Fase 8 — ML de séries temporais
+### Fase 8 — ML de séries temporais  🟡 DoD 1–4 cumpridos (ADR-027; T1, T2 e T4 batem o baseline no holdout, auditoria de leakage 0/20 355, previsões no dashboard, retreino reproduz); a correr: validação ao vivo (~1 mês, passo 10)
 1. **Baselines primeiro** (naive, seasonal naive, média móvel) — sem baseline não há como
    afirmar que um modelo é bom.
 2. **Deteção de anomalias** não supervisionada sobre vibração/temperatura.
@@ -384,7 +384,7 @@ não estimada.
 ausência de leakage nas features point-in-time; as previsões aparecem no dashboard; um
 retrain a partir da tag registada reproduz as métricas.
 
-### Fase 9 — Hardening e produto final
+### Fase 9 — Hardening e produto final  ⬜ por fazer: o ensaio de reconstrução (o DoD), backups do SeaweedFS e GC do lakeFS, README com demo
 Prometheus/Loki, alerting, ~~CI~~ (feito: testes, Trivy, SBOM, imagens no GHCR), ~~Argo CD~~ (feito), ~~secrets~~ (feito:
 OCI Vault + External Secrets Operator, ADR-011), backups (feito em parte: dump diário do Postgres para Object Storage e
 backup semanal do disco, ADR-013; falta o versionamento do SeaweedFS e a garbage collection do lakeFS),
@@ -540,8 +540,8 @@ segredos num **cofre (OCI Vault) lidos pelo External Secrets Operator** desde j�
    - ✅ (2026-11-14) **Retenção da bronze crua: 15 dias** (decisão do Stéphane), aplicada pelo `lake_housekeeping`
      (03:30) nos dois clusters; provada (0 dias a sair, como devia). Primeira remoção real na Oracle a 2026-11-30.
    - ✅ (2026-11-15) GC do lakeFS (semanal, Oracle, só a marcar) e poda mensal da cópia (`lake-backup-prune.sh`).
-   - ⬜ **Ler o relatório da GC de 2026-11-22 e ligar a remoção antes de 2026-11-30** (decisão do Stéphane). A
-     primeira remoção deve apagar o relatório lido (`do_mark=false`, `mark_id=<id>`), não marcar outra vez.
+   - ✅ (2026-11-22) Relatório da GC lido e primeira remoção revista (mark `ft61nsgdnd200091uomg`, 2 objetos); desde
+     então a GC marca e remove todas as semanas (`GC_SWEEP: "true"` em `envs/oracle/lakefs-gc/gc.yaml`).
 17. ✅ (2026-11-15) 8.ª revisão (83,9/100), tratado (resta o disco só de leitura no backup/ops): reservar CPU/memória ao sistema no kubelet e limites de CPU nos pesados
    (causa do incidente do k3s); a validade das exceções do Trivy só dispara com um scan agendado; folga de memória
    da GC (PriorityClass baixa, driver menor); sinal de vida da GC; o teste de arranque também para a Oracle e mais
@@ -631,7 +631,7 @@ código e explica-o; ver CLAUDE.md.)*
    lake com completo semanal e remoção automática aos 9 dias, alarme do total de Object Storage > 15 GB, ABORT de
    multipart nos dumps, alarmes de "sinal em falta" corrigidos ([1d]/[3h].absent()).
    - ✅ ADR-016 atualizado (completo semanal + remoção aos 9 dias).
-   - ⬜ Ligar a remoção da GC após o relatório de 22-11; atualizar o livro com as lições da auditoria.
+   - ✅ Remoção da GC ligada (22-11). ⬜ Atualizar o livro com as lições da auditoria (no fim do projeto).
 24. ✅ (2026-11-16) **Corta-custos automático (ADR-017)**: ops/cost-guard de hora a hora; a €1,00 no mês põe quotas
    a zero (48 famílias) e faz SOFTSTOP à VM, nunca apaga dados. Retoma com `scripts/cost-guard-resume.sh`. Testado:
    dry-run na VM, regras de quota aceites (compartimento de teste, apagado), corrida real a €0,0198. Substitui as
