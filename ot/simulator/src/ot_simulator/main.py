@@ -28,9 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plan", help='plano de produção (YAML), ou "builtin" para o que vem com o simulador')
     p.add_argument("--trip-rate-per-day", type=float, default=0.0,
                    help="avarias aleatórias por ativo e por dia a funcionar (0 = nenhuma)")
-    # Ao vivo fica, por agora, o ponto fixo: com o variável o G3-06 (PSI das médias horárias) avisa quase todos os
-    # dias, porque assume horas independentes e a carga muda por turno e por dia (ADR-027, passo 2b). O histórico do ML
-    # usa o variável (tools/ml_history.py).
+    p.add_argument("--random-faults", default="",
+                   help='avarias raras a horas ao acaso, como no histórico do ML: "drift=1,wear=1,sensor_bias=1" '
+                        "(multiplicadores da frequência do histórico; ADR-027 passo 9; a verdade fica em GET /truth)")
+    # O ponto fixo é o modo dos testes; o histórico do ML e, desde o passo 9 do ADR-027, o simulador ao vivo usam o
+    # variável (VARIABLE=1). O G3-06 deixou de ser um PSI (que com o variável avisava quase todos os dias).
     p.add_argument("--variable", action="store_true",
                    help="ponto de funcionamento variável: carga por turno, ambiente, sobressaltos (operating.py)")
     return p
@@ -43,10 +45,12 @@ def run_ticks(plant: Plant, period: float, stop: threading.Event) -> None:
 
 async def serve(args) -> None:
     plan = load_plan(args.plan) if args.plan else None
+    from .faults import parse_rates
+    faults = parse_rates(args.random_faults)
     plant = Plant(DEVICES, SystemClock(), args.seed, plan=plan, trip_rate_per_day=args.trip_rate_per_day,
-                  variable=args.variable)
-    log.info("plano: %s; avarias aleatórias: %.2f por ativo e por dia; ponto de funcionamento %s", args.plan or "nenhum",
-             args.trip_rate_per_day, "variável" if args.variable else "fixo")
+                  variable=args.variable, random_faults=faults)
+    log.info("plano: %s; avarias aleatórias: %.2f por ativo e por dia; ponto de funcionamento %s; cenários ao acaso: %s",
+             args.plan or "nenhum", args.trip_rate_per_day, "variável" if args.variable else "fixo", faults or "nenhum")
     if args.scenarios:
         log.info("%d cenários carregados de %s", plant.engine.load_file(args.scenarios), args.scenarios)
     stop = threading.Event()

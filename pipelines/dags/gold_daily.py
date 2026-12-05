@@ -105,8 +105,16 @@ with DAG(
         dsn = os.environ.get("SERVING_DATABASE_URL")
         if not dsn:
             return {"skipped": "SERVING_DATABASE_URL não definido"}
+        from ml import validation
+
         day = (logical_date - timedelta(days=1)).date()
         rows = live.Predictions(dsn).day(day)
-        return {"day": day.isoformat(), "rows": len(rows), "path": live.publish_day(Lake.from_env(), day, rows)}
+        lake = Lake.from_env()
+        # a validação ao vivo do dia (passo 10) e a verdade do dia no lakeFS, com as previsões
+        checked = validation.validate_day(dsn, day)
+        t0 = datetime.combine(day, datetime.min.time(), timezone.utc)
+        truth = validation.Store(dsn).truth(t0, t0 + timedelta(days=1))
+        return {"day": day.isoformat(), "rows": len(rows), "path": live.publish_day(lake, day, rows, truth=truth),
+                "validation": [f"{r['task']} {r['asset_id']}: {r.get('caught')}/{r.get('events')}" for r in checked]}
 
     silver_to_gold() >> [serve(), ml_predictions()]

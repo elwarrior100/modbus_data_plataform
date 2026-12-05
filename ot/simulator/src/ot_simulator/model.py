@@ -253,7 +253,7 @@ class Plant:
     """Conjunto dos dispositivos, acedido pelos servidores e pelo ciclo de simulação."""
 
     def __init__(self, specs, clock, seed: int | None = None, plan: Plan | None = None, trip_rate_per_day: float = 0.0,
-                 variable: bool = False):
+                 variable: bool = False, random_faults: dict[str, float] | None = None):
         """`variable`: o ponto de funcionamento muda (carga por turno, ambiente, sobressaltos; operating.py). Sem ele,
         os ativos ficam sempre no nominal (o modo dos testes)."""
         self.clock = clock
@@ -262,9 +262,14 @@ class Plant:
         rng = random.Random(seed)
         weather = Weather(rng) if variable else None
         self.devices = {s.unit_id: Device(s, clock, rng, self.engine, plan, trip_rate_per_day, weather) for s in specs}
+        # avarias e degradações raras a horas ao acaso (faults.py, ADR-027 passo 9): só se pedidas
+        from .faults import RandomFaults
+        self.faults = RandomFaults(self.engine, clock, random_faults, seed) if random_faults else None
 
     def step(self) -> None:
         with self.lock:
+            if self.faults:
+                self.faults.step()
             for device in self.devices.values():
                 device.step()
 

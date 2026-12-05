@@ -21,7 +21,7 @@ from . import g3
 from .build import GOLD_VERSION, TABLES, build_day, gold_path, silver_window
 
 UTC = timezone.utc
-HISTORY_DAYS = 7                     # G3-05 e G3-06 comparam com até 7 dias anteriores do próprio gold
+HISTORY_DAYS = 28                    # G3-06 compara com até 28 dias anteriores do próprio gold (o G3-05 só com 7)
 UNKNOWN_BRONZE = "desconhecido (silver anterior a ADR-019 T1)"
 
 
@@ -83,6 +83,8 @@ def run_day(lake, day: date, *, target: str = "main", hook=None, keep_branch: bo
     yesterday = day - timedelta(days=1)
     history = [gold_path("fact_tag_hour", day - timedelta(days=i)) for i in range(HISTORY_DAYS, 0, -1)]
     history = [p for p in history if p in gold_tables]
+    asset_history = [gold_path("fact_asset_hour", day - timedelta(days=i)) for i in range(HISTORY_DAYS, 0, -1)]
+    asset_history = [p for p in asset_history if p in gold_tables]
 
     branch = f"gold-{day.isoformat()}"
     gate_path = f"_gates/g3/dt={day.isoformat()}.json"
@@ -118,7 +120,7 @@ def run_day(lake, day: date, *, target: str = "main", hook=None, keep_branch: bo
             lake.upload(branch, path, local.read_bytes())
         hook("upload")
         report = g3.evaluate(day, result.files, silver, silver_hours=silver_hours,
-                             history=[fetch(p) for p in history])
+                             history=[fetch(p) for p in history], asset_history=[fetch(p) for p in asset_history])
     attested = {path: lake.checksum(branch, path) for path in sorted(result.files)}
     inputs = _keep_previous_inputs(lake, target, gate_path, attested, _inputs(lake, commit, [_silver_path(h) for h in window]))
     lake.upload(branch, gate_path, report.attestation(attested, inputs))       # a prova que o hook g3_pre_merge confere

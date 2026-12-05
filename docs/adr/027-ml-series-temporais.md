@@ -293,4 +293,30 @@ A medição da semana (ADR-026 passo 11) passa a incluir estes pods.
    útil. Decidido com o Stéphane a 05-12: o simulador ao vivo passa a `--variable` no passo 9 (o mesmo mundo do treino),
    **só depois** de o G3-06 mudar de pergunta (por exemplo: comparar com o mesmo tipo de dia, ou com uma referência de
    várias semanas, ou só avisar quando a mudança persiste vários dias); primeiro na VM, alguns dias, depois na Oracle.
+   *G3-06 resolvido (05-12, antes de ligar o variável):* medidas as alternativas em 42 dias simulados sem avarias
+   (fixo e variável), com erros injetados: o PSI com referência de 7 ou 28 dias, ou só com o mesmo tipo de dia,
+   avisava em 13–34 dos dias no variável (a carga muda MESMO a distribuição); com o limite aprendido do próprio sinal,
+   0 avisos mas não via nem um ×10 (o PSI mede a forma e satura). **Pergunta nova:** a mediana do dia está fora de
+   [mín − L, máx + L] das medianas diárias dos últimos 28 dias, L = largura desse intervalo (mínimo 2 % da mediana ou
+   1 % do intervalo válido). Resultado: 0 dias com aviso em 28 nos dois modos; apanha os erros grosseiros (×10 no
+   caudal, +2 °C na água gelada; no fixo também ×1,1 e +5 °C no rolamento). Os subtis no variável (×1,5 no caudal) ficam
+   para o T5 do ML — um gate não os separa da carga. O G3 passa a ler 28 dias de `fact_tag_hour` (era 7; o G3-05 continua
+   com 7): +21 leituras por dia no Object Storage, dentro do grátis. Mínimo de 7 dias de histórico (antes 3).
+   *Simulador (05-12):* `--random-faults` / `RANDOM_FAULTS` (drift, wear, sensor_bias por ativo e por dia, Poisson,
+   os mesmos intervalos do histórico, wear/bias afastados 7 dias), `--variable` / `VARIABLE`, e o diário da verdade
+   `GET /truth` (35 dias, hora real; o `/scenarios` esquece ao fim de 1 h): é daí que a validação ao vivo vai buscar o
+   que foi injetado. Taxas propostas: drift 0,33/dia (≈ 1 a cada 3 dias por ativo, como o ADR §4), wear 0,016, bias 0,03.
+   *Revisão independente (agente, 05-12) e o que mudou:* bloqueante corrigido — o G3-05 dividia por zero quando só
+   havia gold com mais de 7 dias (depois de uma paragem longa: o gold_daily ficava a falhar); passa a `info`. O G3-06
+   ficou robusto: (1) medianas só nas horas em que o ativo funcionou ≥ 50 min (`fact_asset_hour` dos 28 dias: +28
+   leituras por dia) — um dia parado já não é aviso nem entra na referência (com mín–máx deixava o G3-06 cego 28 dias);
+   (2) intervalo pelos percentis 10–90 das medianas, não mín–máx: um erro que fica é visto ~3 dias (com mín–máx só 1);
+   (3) uma tag sem 7 dias de referência (a `ambient_temp` nova) fica num `info` "não verificada". Medido com o
+   `run_day` verdadeiro em 45 dias simulados COM avarias (20 drift, wear, bias, trips, ruído): G3 `pass` nos 45 dias.
+   Simulador: o processo é agora o do gerador (deriva seguinte 2–6 dias depois da rampa, não Poisson — Poisson dava
+   40 % mais avarias e seguidas; wear 3–20 dias depois do arranque e depois 20–45; bias ~1 a cada 12 dias na fábrica);
+   as taxas são multiplicadores do histórico (`RANDOM_FAULTS="drift=1,wear=1,sensor_bias=1"`); o `/truth` dá a hora do
+   arranque e o coletor fecha nessa hora os episódios que um reinício cortou (`cut_by_restart`). **Avisos que ficam:**
+   um deploy do `ot-edge` reinicia o simulador e corta os wear/bias a meio (a validação do T4/T5 ao vivo sofre);
+   ao vivo não há `noise_burst`/`spike`/`sensor_stuck` ao acaso; a VM passa de 1 trip por dia para 0,15 (o do histórico).
 10. **Validação ao vivo** (~1 mês, pode correr em paralelo com a Fase 9) e fecho do DoD da Fase 8.

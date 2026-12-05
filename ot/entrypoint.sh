@@ -10,8 +10,11 @@ done
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 
 # PLAN=builtin liga as paragens planeadas; TRIP_RATE_PER_DAY=1 dá em média uma avaria por ativo e por dia (ADR-019)
+# VARIABLE=1: ponto de funcionamento variável (carga, ambiente); RANDOM_FAULTS: drift/wear/sensor_bias raros a horas ao
+# acaso, o mundo do histórico do ML (ADR-027 passo 9)
 ot-simulator --serial-port /tmp/ttyV1 ${SCENARIOS_FILE:+--scenarios "$SCENARIOS_FILE"} \
-  ${PLAN:+--plan "$PLAN"} ${TRIP_RATE_PER_DAY:+--trip-rate-per-day "$TRIP_RATE_PER_DAY"} &
+  ${PLAN:+--plan "$PLAN"} ${TRIP_RATE_PER_DAY:+--trip-rate-per-day "$TRIP_RATE_PER_DAY"} \
+  ${VARIABLE:+--variable} ${RANDOM_FAULTS:+--random-faults "$RANDOM_FAULTS"} &
 ot-gateway --modbus "rtu:///tmp/ttyV0?baud=19200&parity=N" &
 
 wait -n

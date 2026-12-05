@@ -93,3 +93,29 @@ def test_publishing_is_not_approving(lake_sat):
     assert loaded["models"]["PUMP-01"].predict_proba(np.zeros((1, 2)))[0, 1] == pytest.approx(0.7)
     with pytest.raises(ValueError):
         registry.approve(lake, "T1", "v9")
+
+
+def test_live_validation_counts_caught_failures_false_alarms_and_the_t2_error():
+    """A validação ao vivo (passo 10) com as réguas do backtest: apanhada se um alarme decide entre 6 h e 15 min
+    antes da falha; alarme falso fora das 6 h antes de uma falha e fora de uma rampa; T2 contra o naive."""
+    from ml import validation
+    day = datetime(2026, 12, 7, tzinfo=UTC)
+    H = lambda h: day + timedelta(hours=h)  # noqa: E731
+    truth = [{"asset_id": "PUMP-01", "kind": "drift", "start_utc": H(8), "ramp_end_utc": H(14), "end_utc": H(15),
+              "random": True},
+             {"asset_id": "MOTOR-01", "kind": "drift", "start_utc": H(1), "ramp_end_utc": H(5), "end_utc": H(6),
+              "random": True}]
+    preds = []
+    for h in range(24):
+        preds.append({"asset_id": "PUMP-01", "hour_utc": H(h), "as_of": H(h + 1), "task": "T1",
+                      "alarm": h in (10, 20), "current": None, "predicted": None})     # 10h: 3 h antes; 20h: falso
+        preds.append({"asset_id": "MOTOR-01", "hour_utc": H(h), "as_of": H(h + 1), "task": "T1",
+                      "alarm": h == 4, "current": None, "predicted": None})            # decide às 5h = a falha: tarde
+        preds.append({"asset_id": "PUMP-01", "hour_utc": H(h), "as_of": H(h + 1), "task": "T2", "alarm": None,
+                      "current": 50.0 + h, "predicted": 51.0 + h})                     # prevê sempre +1: perfeito
+    rows = {(r["task"], r["asset_id"]): r for r in validation.evaluate_day(day.date(), preds, truth)}
+    pump, motor = rows[("T1", "PUMP-01")], rows[("T1", "MOTOR-01")]
+    assert (pump["events"], pump["caught"], pump["lead_h"], pump["false_alarms"]) == (1, 1, 3.0, 1)
+    assert (motor["events"], motor["caught"]) == (1, 0)                                # a menos de 15 min: não conta
+    t2 = rows[("T2", "PUMP-01")]
+    assert t2["rows"] == 23 and t2["mae_model"] == pytest.approx(0.0) and t2["mae_naive"] == pytest.approx(1.0)

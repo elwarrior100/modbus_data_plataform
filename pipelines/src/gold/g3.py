@@ -8,13 +8,13 @@ O G3 lê a silver **por conta própria** (não confia nas contas do gold): a rec
 contagens forem feitas por caminhos diferentes.
 """
 import json
-import math
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import duckdb
 
+from silver.catalog import load_catalog
 from silver.g2 import Finding
 from silver.transform import _lit
 
@@ -26,8 +26,18 @@ MISSING_HOURS_BLOCK = 6              # G3-04: mais do que isto de horas sem silv
 KWH_PER_M3 = (0.05, 2.0)             # G3-03: consumo específico plausível para uma bomba de água
 COP_MAX = 12.0                       # G3-03: um chiller real fica muito abaixo do limite de Carnot (~15 nestas temperaturas)
 VOLUME_TOLERANCE = 0.20              # G3-05: ±20 % das amostras contra a média dos 7 dias anteriores
-PSI_CHI2_99 = 21.666                 # G3-06: qui-quadrado com 9 graus de liberdade (10 intervalos), 99 % (ADR-025)
-MIN_HISTORY_DAYS = 3                 # G3-06: com menos dias anteriores no gold, o PSI não diz nada (fica `info`)
+VOLUME_DAYS = 7                      # G3-05: os dias anteriores com que se compara o volume
+# G3-06 (ADR-027 passo 9, 05-12; substitui o PSI do ADR-025): a mediana do dia de cada sinal (nas horas a funcionar)
+# está MUITO fora das medianas diárias das últimas 4 semanas (percentis 10–90)? "Muito" = mais do que a largura desse
+# intervalo (com um mínimo). Mede o
+# tamanho da mudança (o PSI media a forma e saturava: com a carga variável avisava quase todos os dias, e não via um ×10)
+MIN_HISTORY_DAYS = 7                 # G3-06: com menos dias anteriores no gold, não se calcula (fica `info`)
+ENVELOPE_FLOOR_REL = 0.02            # G3-06: a largura mínima do intervalo, 2 % da mediana típica do sinal…
+ENVELOPE_FLOOR_SPAN = 0.01           # … ou 1 % do intervalo válido do catálogo, o que for maior
+MIN_HOURS = 6                        # G3-06: um dia com menos horas a funcionar não tem mediana fiável
+RUN_MIN_S = 3000                     # G3-06: uma hora conta se o ativo funcionou ≥ 50 min nela
+ENVELOPE_Q = 0.10                    # G3-06: o intervalo normal vai do percentil 10 ao 90 das medianas diárias (não do
+                                     # mín ao máx: um só dia anormal alargava-o e escondia um erro que fica)
 
 
 @dataclass
@@ -62,36 +72,12 @@ def _src(path) -> str:
     return f"read_parquet({_lit(path)}, hive_partitioning = false)"
 
 
-def psi(reference: list[float], current: list[float], bins: int = 10) -> float | None:
-    """Population Stability Index: quanto a distribuição de `current` se afastou da de `reference`.
-    Intervalos pelos decis da referência; < 0,1 estável, 0,1–0,25 alguma mudança, > 0,25 mudou. None se não há dados."""
-    reference, current = sorted(x for x in reference if x is not None), [x for x in current if x is not None]
-    if len(reference) < bins or not current:
-        return None
-    edges = sorted({reference[int(len(reference) * i / bins)] for i in range(1, bins)})
-
-    def shares(values):
-        counts = [0] * (len(edges) + 1)
-        for v in values:
-            counts[sum(v >= e for e in edges)] += 1
-        return [(c + 0.5) / (len(values) + 0.5 * len(counts)) for c in counts]     # +0,5: nenhum intervalo a zero
-
-    ref, cur = shares(reference), shares(current)
-    return sum((c - r) * math.log(c / r) for r, c in zip(ref, cur))
-
-
-def psi_limit(n_current: int, n_reference: int) -> float:
-    """O limite do G3-06 (ADR-025). Sem mudança nenhuma, PSI × n·m/(n+m) segue mais ou menos um qui-quadrado com
-    (intervalos − 1) graus de liberdade: por isso, com poucos pontos, o PSI é grande só por acaso. Este é o valor que o
-    acaso só passa 1 vez em 100. Com 24 médias horárias contra 168 dá ≈ 1,03 (o 0,25 clássico é para milhares)."""
-    return PSI_CHI2_99 * (1 / n_current + 1 / n_reference)
-
-
 def evaluate(day: date, gold_files: dict[str, Path], silver_files: list[Path], *, silver_hours: set[int],
-             history: list[Path] | None = None) -> Report:
+             history: list[Path] | None = None, asset_history: list[Path] | None = None) -> Report:
     """`gold_files`: caminho gold → ficheiro local (o resultado do build). `silver_files`: os ficheiros da janela.
     `silver_hours`: as horas (0–23) do dia D que têm silver no `main` (as outras foram recusadas pelo G2 ou não correram).
-    `history`: os `fact_tag_hour` dos dias anteriores que existem no gold (até 7), para o volume e a deriva."""
+    `history`: os `fact_tag_hour` dos dias anteriores que existem no gold (até 28), para o volume (só os últimos 7) e a
+    deriva; `asset_history`: os `fact_asset_hour` desses dias (a deriva só conta as horas em que o ativo funcionou)."""
     history = history or []
     t0 = datetime.combine(day, time(0), UTC)
     con = duckdb.connect()
@@ -180,10 +166,14 @@ def evaluate(day: date, gold_files: dict[str, Path], silver_files: list[Path], *
     if history:
         con.execute("CREATE VIEW hist AS SELECT * FROM read_parquet([" + ", ".join(_lit(p) for p in history)
                     + "], hive_partitioning = false)")
-        per_day = [r[0] for r in con.execute("SELECT sum(samples) FROM hist GROUP BY hour_utc::DATE ORDER BY 1").fetchall()]
-        mean = sum(per_day) / len(per_day)
+        per_day = [r[0] for r in con.execute(f"""SELECT sum(samples) FROM hist WHERE hour_utc::DATE >= DATE '{day - timedelta(days=VOLUME_DAYS)}'
+                                                GROUP BY hour_utc::DATE ORDER BY 1""").fetchall()]
+        mean = sum(per_day) / len(per_day) if per_day else 0.0
         change = (rows - mean) / mean if mean else 0.0
-        if abs(change) > VOLUME_TOLERANCE:
+        if not per_day:                          # só há histórico com mais de 7 dias (uma paragem longa)
+            f.append(Finding("G3-05", "info", 0, VOLUME_TOLERANCE,
+                             f"sem gold nos {VOLUME_DAYS} dias anteriores para comparar o volume"))
+        elif abs(change) > VOLUME_TOLERANCE:
             f.append(Finding("G3-05", "warn", round(change, 4), VOLUME_TOLERANCE,
                              f"{rows} amostras no dia contra uma média de {mean:.0f} nos {len(per_day)} dias anteriores ({change:+.0%})"))
     else:
@@ -191,19 +181,42 @@ def evaluate(day: date, gold_files: dict[str, Path], silver_files: list[Path], *
 
     days = one("SELECT count(DISTINCT hour_utc::DATE) FROM hist") if history else 0
     if days < MIN_HISTORY_DAYS:
-        f.append(Finding("G3-06", "info", days, MIN_HISTORY_DAYS, f"só {days} dias anteriores no gold: a deriva (PSI) ainda não se calcula"))
+        f.append(Finding("G3-06", "info", days, MIN_HISTORY_DAYS, f"só {days} dias anteriores no gold: a deriva ainda não se calcula"))
     else:
-        analog = con.execute("""SELECT DISTINCT asset_id, tag_name FROM fact_tag_hour WHERE mean_value IS NOT NULL
-                                AND tag_name NOT IN ('Connected', 'alarm', 'run_hours') ORDER BY 1, 2""").fetchall()
-        for asset, tag in analog:
-            ref = [r[0] for r in con.execute("SELECT mean_value FROM hist WHERE asset_id = ? AND tag_name = ?", [asset, tag]).fetchall()]
-            cur = [r[0] for r in con.execute("SELECT mean_value FROM fact_tag_hour WHERE asset_id = ? AND tag_name = ?", [asset, tag]).fetchall()]
-            value = psi(ref, cur)
-            if value is None:
+        skip = "('Connected', 'alarm', 'run_hours')"
+        # só as horas em que o ativo FUNCIONOU (≥ RUN_MIN_S): um dia parado não é um problema de dados, e não pode
+        # entrar na referência (deixava o G3-06 cego ao ativo durante 28 dias — revisão de 05-12)
+        if asset_history:
+            con.execute("CREATE VIEW hist_a AS SELECT asset_id, hour_utc, run_s FROM read_parquet(["
+                        + ", ".join(_lit(p) for p in asset_history) + "], hive_partitioning = false)")
+            ran_ref = f"JOIN hist_a a ON a.asset_id = h.asset_id AND a.hour_utc = h.hour_utc AND a.run_s >= {RUN_MIN_S}"
+        else:
+            ran_ref = ""
+        found = con.execute(f"""
+            WITH ref AS (SELECT h.asset_id, h.tag_name, h.hour_utc::DATE AS d, median(h.mean_value) AS m FROM hist h {ran_ref}
+                         WHERE h.mean_value IS NOT NULL AND h.tag_name NOT IN {skip} GROUP BY ALL
+                         HAVING count(*) >= {MIN_HOURS}),
+                 env AS (SELECT asset_id, tag_name, quantile_cont(m, {ENVELOPE_Q}) AS lo, quantile_cont(m, {1 - ENVELOPE_Q}) AS hi,
+                                median(m) AS mid, count(*) AS n FROM ref GROUP BY ALL),
+                 cur AS (SELECT t.asset_id, t.tag_name, median(t.mean_value) AS m, count(*) AS n FROM fact_tag_hour t
+                         JOIN fact_asset_hour a ON a.asset_id = t.asset_id AND a.hour_utc = t.hour_utc AND a.run_s >= {RUN_MIN_S}
+                         WHERE t.mean_value IS NOT NULL AND t.tag_name NOT IN {skip} GROUP BY ALL)
+            SELECT c.asset_id, c.tag_name, c.m, e.lo, e.hi, e.mid, coalesce(e.n, 0) FROM cur c
+            LEFT JOIN env e USING (asset_id, tag_name) WHERE c.n >= {MIN_HOURS} ORDER BY 1, 2""").fetchall()
+        spans = {(t.asset, t.tag): t.eu_max - t.eu_min for t in load_catalog() if t.eu_min is not None and t.eu_max is not None}
+        unchecked = []
+        for asset, tag, m, lo, hi, mid, n in found:
+            if n < MIN_HISTORY_DAYS:                     # uma tag nova, ou um ativo que pouco funcionou: sem referência
+                unchecked.append(f"{asset}.{tag}")
                 continue
-            limit = psi_limit(sum(x is not None for x in cur), sum(x is not None for x in ref))
-            if value > limit:
-                f.append(Finding("G3-06", "warn", round(value, 4), round(limit, 4),
-                                 f"{tag}: a média horária mudou de distribuição (PSI {value:.2f}, limite {limit:.2f})", asset))
+            width = max(hi - lo, ENVELOPE_FLOOR_REL * abs(mid), ENVELOPE_FLOOR_SPAN * spans.get((asset, tag), 0.0))
+            if m < lo - width or m > hi + width:
+                edge = hi + width if m > hi else lo - width
+                f.append(Finding("G3-06", "warn", round(m, 4), round(edge, 4),
+                                 f"{tag}: a mediana do dia a funcionar ({m:.4g}) está fora do que é normal nas últimas "
+                                 f"semanas ({lo:.4g}–{hi:.4g}, com folga {width:.3g})", asset))
+        if unchecked:
+            f.append(Finding("G3-06", "info", len(unchecked), MIN_HISTORY_DAYS,
+                             f"sem {MIN_HISTORY_DAYS} dias de referência (não verificadas): {', '.join(unchecked[:6])}"))
     con.close()
     return report

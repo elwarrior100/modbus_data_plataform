@@ -228,8 +228,16 @@ ativos estão sempre no ponto nominal da secção 7. Com `--variable` (e no hist
   lá fora); as correntes, as potências e a vibração acompanham;
 - **sobressaltos benignos**: vibração a mais durante uns minutos depois de cada arranque, e ≈ 1 episódio a cada 2
   dias a funcionar de +1 a +3 mm/s durante 15–90 min, que não acaba em avaria nem chega ao alarme.
-Com carga 1 e 25 °C os valores são os nominais da secção 7. Ao vivo fica, por agora, o ponto fixo: com o variável o
-G3-06 (PSI das médias horárias) avisa quase todos os dias, porque assume horas independentes.
+Com carga 1 e 25 °C os valores são os nominais da secção 7. Desde o passo 9 do ADR-027 o simulador ao vivo usa o
+variável (`VARIABLE=1` no `ot-edge`); o G3-06 passou a comparar a mediana do dia com as das últimas 4 semanas (o PSI
+avisava quase todos os dias com a carga variável).
+
+**Avarias raras ao acaso** (`--random-faults "drift=1,wear=1,sensor_bias=1"`, `RANDOM_FAULTS` no `ot-edge`; ADR-027
+passo 9; `ot_simulator/faults.py`): `drift`, `wear` e `sensor_bias` com o mesmo espaçamento e os mesmos parâmetros do
+histórico do ML (cada número multiplica a frequência do histórico). O que foi injetado fica no **diário da verdade**,
+`GET /truth` na porta de controlo: `{"boot", "now", "items": [{asset, kind, start, ramp_end, end, params}]}` em hora real
+(epoch), 35 dias; no `drift`, `ramp_end` é a hora da falha. O `/scenarios` só mostra a última hora. Um reinício apaga o
+diário (`boot` diz quando): a DAG `ml_hourly` recolhe-o de hora a hora para `ml.truth`.
 
 **Avarias aleatórias** (`--trip-rate-per-day N`, variável `TRIP_RATE_PER_DAY` no contentor): em média N avarias
 (`trip`) por ativo e por dia a funcionar, com duração aleatória (média de 20 min, entre 2 e 120). Por omissão 0.

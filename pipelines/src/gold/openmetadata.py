@@ -38,7 +38,7 @@ G3_RULES = {
     "G3-03": "física: segundos, disponibilidade, energia, rendimentos e COP dentro do possível",
     "G3-04": "cobertura: horas do dia sem silver no main",
     "G3-05": "volume: amostras do dia contra a média dos 7 dias anteriores",
-    "G3-06": "deriva: PSI das médias horárias contra os dias anteriores",
+    "G3-06": "deriva: a mediana do dia fora do que é normal nas últimas 4 semanas",
     "G3-07": "estado desconhecido: o dia inteiro sem estado, mas com leituras GOOD (ADR-024)",
 }
 DESCRIPTIONS = {

@@ -1,8 +1,9 @@
 """Gate G3 (ADR-019, D6; docs/gates-contract.md, secção 6): cada regra apanha o que deve, num gold verdadeiro adulterado."""
 import json
-import random
 
 import duckdb
+import pyarrow
+import pyarrow.compute
 import pytest
 
 from fixture_gold import SATURDAY, SUNDAY
@@ -88,6 +89,71 @@ def _history(result, tmp, days, change="T.mean_value", samples="T.samples"):
     return out
 
 
+def _asset_history(result, tmp, backs, run="T.run_s"):
+    """O fact_asset_hour do domingo como dias anteriores (`backs`: quantos dias para trás, um a um)."""
+    out = []
+    for back in backs:
+        path = tmp / f"ahist-{back}-{abs(hash(run))}.parquet"
+        duckdb.sql(f"""COPY (SELECT T.* REPLACE (T.hour_utc - INTERVAL {back} DAY AS hour_utc, {run} AS run_s)
+                       FROM read_parquet('{result.files[gold_path('fact_asset_hour', SUNDAY)]}', hive_partitioning = false) T)
+                       TO '{path}' (FORMAT PARQUET)""")
+        out.append(path)
+    return out
+
+
+def _day(result, tmp, back, change="T.mean_value"):
+    return _history(result, tmp, back, change=change)[-1]
+
+
+def test_g3_05_with_only_old_history_is_info_not_a_crash(sunday):
+    """Revisão de 05-12: depois de uma paragem de 7+ dias só há gold com mais de 7 dias (o G3-06 lê 28): o G3-05 não
+    tem com que comparar o volume, e não pode rebentar (dividia por zero e o gold_daily ficava a falhar)."""
+    result, silver, tmp = sunday
+    old = [_day(result, tmp, back) for back in range(9, 18)]
+    report = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=old)
+    assert [f.severity for f in report.findings if f.id == "G3-05"] == ["info"] and report.status == "pass"
+
+
+def test_g3_06_a_day_stopped_is_not_a_warning_and_does_not_blind_the_rule(sunday):
+    """Só contam as horas a funcionar: um dia com a bomba parada na referência não entra nela, e um erro a seguir
+    continua a ser visto."""
+    result, silver, tmp = sunday
+    backs = range(1, 10)
+    hist = [_day(result, tmp, b, change="CASE WHEN T.tag_name = 'flow_rate' AND " + str(b) + " = 3 THEN 0 ELSE T.mean_value END")
+            for b in backs]
+    stopped = _asset_history(result, tmp, [3], run="CASE WHEN T.asset_id = 'PUMP-01' THEN 0 ELSE T.run_s END")
+    assets = stopped + _asset_history(result, tmp, [b for b in backs if b != 3])
+    normal = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=hist, asset_history=assets)
+    assert not [f for f in normal.findings if f.id == "G3-06" and f.severity == "warn"]
+    shifted = [_day(result, tmp, b, change="CASE WHEN T.tag_name = 'flow_rate' THEN T.mean_value * 10 ELSE T.mean_value END")
+               for b in backs]
+    seen = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=shifted, asset_history=assets)
+    assert ("PUMP-01", "warn") in [(f.asset, f.severity) for f in seen.findings if f.id == "G3-06"]
+
+
+def test_g3_06_an_error_that_stays_is_still_seen_the_next_days(sunday):
+    """Percentis 10–90, não mín–máx: os primeiros dias do erro na referência não o escondem (com mín–máx avisava só
+    no 1.º dia). A partir do 3.º dia na referência o erro passa a ser "o normal" — o aviso dura ~3 dias."""
+    result, silver, tmp = sunday
+    for bad_days in (1, 2):              # com 28 dias de referência, os 2 primeiros dias do erro não o escondem
+        # os dias normais estão 20 abaixo de hoje; os `bad_days` mais recentes já têm o erro (iguais a hoje)
+        hist = [_day(result, tmp, b, change="T.mean_value - 20" if b > bad_days else "T.mean_value") for b in range(1, 29)]
+        moved = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=hist)
+        assert any(f.id == "G3-06" and f.severity == "warn" for f in moved.findings), bad_days
+
+
+def test_g3_06_a_tag_without_history_is_reported_as_not_checked(sunday):
+    result, silver, tmp = sunday
+    hist = [_day(result, tmp, b, change="T.mean_value") for b in range(1, 9)]
+    import pyarrow.parquet as pq
+    for path in hist:                                   # a temperatura exterior ainda não existia nesses dias
+        t = pq.read_table(path)
+        pq.write_table(t.filter(pyarrow.compute.not_equal(t["tag_name"], "ambient_temp")), path)
+    report = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=hist)
+    info = [f for f in report.findings if f.id == "G3-06" and f.severity == "info"]
+    assert info and "CHILLER-01.ambient_temp" in info[0].detail
+
+
 def test_g3_05_volume_against_the_previous_days(sunday):
     result, silver, tmp = sunday
     same = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=_history(result, tmp, 3))
@@ -98,33 +164,32 @@ def test_g3_05_volume_against_the_previous_days(sunday):
 
 def test_g3_06_drift_is_a_warning_once_there_is_history(sunday):
     result, silver, tmp = sunday
-    stable = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=_history(result, tmp, 3))
+    short = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=_history(result, tmp, 3))
+    assert [f.severity for f in short.findings if f.id == "G3-06"] == ["info"]   # 3 dias não chegam (mínimo 7)
+    stable = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=_history(result, tmp, 8))
     assert "G3-06" not in ids(stable)
     moved = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS,
-                        history=_history(result, tmp, 3, change="CASE WHEN T.tag_name = 'bearing_temp' THEN T.mean_value - 20 ELSE T.mean_value END"))
+                        history=_history(result, tmp, 8, change="CASE WHEN T.tag_name = 'bearing_temp' THEN T.mean_value - 20 ELSE T.mean_value END"))
     drift = [f for f in moved.findings if f.id == "G3-06"]
     assert [(f.asset, f.severity) for f in drift] == [("PUMP-01", "warn")] and "bearing_temp" in drift[0].detail
 
 
-def test_psi_is_small_for_the_same_distribution_and_large_for_a_shifted_one():
-    rng = random.Random(1)
-    ref = [rng.gauss(50, 1) for _ in range(168)]
-    assert g3.psi(ref, [rng.gauss(50, 1) for _ in range(24)]) < 0.25
-    assert g3.psi(ref, [rng.gauss(53, 1) for _ in range(24)]) > 0.25
-    assert g3.psi(ref[:5], ref) is None                                           # pouco histórico: não se calcula
-
-
-def test_g3_06_noise_alone_rarely_passes_the_limit_but_a_real_drift_does():
-    """ADR-025: com 24 médias horárias contra 168, o 0,25 fixo avisava em ~2/3 dos sinais sem mudança nenhuma."""
-    rng = random.Random(7)
-    runs = 2000
-    ref = lambda: [rng.gauss(50, 1) for _ in range(168)]                         # noqa: E731
-    noise = [g3.psi(ref(), [rng.gauss(50, 1) for _ in range(24)]) for _ in range(runs)]
-    assert sum(v > 0.25 for v in noise) / runs > 0.5                              # o limite antigo: quase sempre
-    assert sum(v > g3.psi_limit(24, 168) for v in noise) / runs < 0.02            # o novo: ~1 %
-    moved = [g3.psi(ref(), [rng.gauss(52, 1) for _ in range(24)]) for _ in range(200)]   # deriva de 2 sd
-    assert sum(v > g3.psi_limit(24, 168) for v in moved) / 200 > 0.95
-    assert g3.psi_limit(24, 72) > g3.psi_limit(24, 168) > g3.psi_limit(1440, 10080)
+def test_g3_06_normal_day_to_day_variation_is_not_a_warning_but_a_gross_error_is(sunday):
+    """A pergunta nova (ADR-027 passo 9): o PSI avisava quase todos os dias com a carga variável. Aqui o histórico tem
+    dias com a carga ±30 % (a variação normal); hoje dentro dela não avisa, e um ×10 (uma troca de unidades) avisa."""
+    result, silver, tmp = sunday
+    varied = []
+    for back, k in enumerate((0.7, 1.3, 0.85, 1.15, 0.75, 1.25, 1.0, 0.9), start=1):
+        varied += _history(result, tmp, back, change=f"CASE WHEN T.tag_name = 'flow_rate' THEN T.mean_value * {k} "
+                                                      "ELSE T.mean_value END")[-1:]
+    normal = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=varied)
+    assert "G3-06" not in ids(normal)
+    gross = []
+    for back in range(1, 9):
+        gross += _history(result, tmp, back, change="CASE WHEN T.tag_name = 'flow_rate' THEN T.mean_value * 10 "
+                                                    "ELSE T.mean_value END")[-1:]
+    tenfold = g3.evaluate(SUNDAY, result.files, silver, silver_hours=ALL_HOURS, history=gross)
+    assert [(f.asset, f.detail.split(":")[0]) for f in tenfold.findings if f.id == "G3-06"] == [("PUMP-01", "flow_rate")]
 
 
 def test_the_attestation_carries_the_checksums_and_the_inputs(sunday):

@@ -21,6 +21,8 @@ def make_handler(plant):
                 self._send(200, {"status": "ok"})
             elif self.path == "/scenarios":
                 self._send(200, plant.engine.listing())
+            elif self.path == "/truth":                 # o diário da verdade (ADR-027 passo 10)
+                self._send(200, plant.engine.truth())
             elif self.path == "/state":
                 self._send(200, plant.snapshot())
             else:

@@ -170,9 +170,9 @@ class Predictions:
             return [dict(zip(self.COLUMNS, r)) for r in cur.fetchall()]
 
 
-def publish_day(lake, day: date, rows: list[dict]) -> str | None:
-    """As previsões de um dia no lakeFS (I4): `ml/predictions/dt=D/data.parquet`, num commit. Idempotente: sem
-    mudanças não há commit. Devolve o caminho, ou None se o dia não tem previsões."""
+def publish_day(lake, day: date, rows: list[dict], truth: list[dict] | None = None) -> str | None:
+    """As previsões de um dia no lakeFS (I4): `ml/predictions/dt=D/data.parquet`, e a verdade do simulador que tocou
+    esse dia (`ml/truth/live/dt=D.json`, passo 10), num commit. Idempotente. Devolve o caminho, ou None sem previsões."""
     if not rows:
         return None
     path = f"ml/predictions/dt={day.isoformat()}/data.parquet"
@@ -182,6 +182,10 @@ def publish_day(lake, day: date, rows: list[dict]) -> str | None:
     branch = f"ml-predictions-{day.isoformat()}"
     lake.ensure_branch(branch, "main")
     lake.upload(branch, path, buf.getvalue())
+    if truth is not None:
+        import json
+        lake.upload(branch, f"ml/truth/live/dt={day.isoformat()}.json",
+                    json.dumps(truth, ensure_ascii=False, indent=1, default=str).encode())
     lake.commit(branch, f"ml: previsões de {day.isoformat()}", {"ml_predictions": day.isoformat(), "rows": str(len(rows))})
     lake.merge(branch, "main", f"ml: previsões de {day.isoformat()}")
     lake.delete_branch(branch)

@@ -37,10 +37,13 @@ with DAG(
         from ml.live import run_hour
         from silver.lake import Lake
 
+        from ml.validation import collect
+
         closed_hour = logical_date.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
         r = run_hour(Lake.from_env(), closed_hour)
+        truth = collect()            # o diário da verdade do simulador → ml.truth (passo 10; melhor esforço)
         print(r.hour, "provisório:", r.provisional_days, "saltado:", r.skipped)
         return {"hour": r.hour, "skipped": r.skipped, "provisional": r.provisional_days, "rows": len(r.rows),
-                "alarms": sum(1 for x in r.rows if x.get("alarm"))}
+                "alarms": sum(1 for x in r.rows if x.get("alarm")), "truth": truth}
 
     predict()
