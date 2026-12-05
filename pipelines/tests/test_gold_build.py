@@ -96,8 +96,8 @@ def test_every_table_is_written_with_a_fixed_name(days):
     _, _, _, sunday = days
     assert set(sunday.files) == {gold_path(t, SUNDAY) for t in TABLES}
     assert all(p.startswith("gold/") and p.endswith(f"/dt={SUNDAY}/data.parquet") for p in sunday.files)
-    assert sunday.rows["fact_asset_hour"] == 72 and sunday.rows["fact_tag_hour"] == 29 * 24
-    assert sunday.rows["fact_tag_minute"] == 29 * 1440 and sunday.rows["dim_time"] == 24
+    assert sunday.rows["fact_asset_hour"] == 72 and sunday.rows["fact_tag_hour"] == 30 * 24
+    assert sunday.rows["fact_tag_minute"] == 30 * 1440 and sunday.rows["dim_time"] == 24
 
 
 def test_repeating_the_day_gives_the_same_bytes(days):

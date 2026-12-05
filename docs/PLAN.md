@@ -154,7 +154,7 @@ Três ativos, ~15 sinais, taxa base 1 Hz (configurável até 10 Hz):
 |---|---|
 | `PUMP-01` | pressão de saída (bar), caudal (m³/h), corrente (A), temperatura da chumaceira (°C), vibração RMS (mm/s), horas de funcionamento (contador uint32), estado (enum), alarme (coil) |
 | `MOTOR-01` | rpm (uint32), binário (Nm), corrente (A), temperatura do enrolamento (°C), vibração RMS (mm/s) |
-| `CHILLER-01` | temperatura de entrada/saída (°C), potência (kW), estado (enum) |
+| `CHILLER-01` | temperatura de entrada/saída (°C), potência (kW), estado (enum); desde 2026-12-05 também a temperatura exterior (°C) |
 
 **Detalhes deliberados de realismo** (fonte dos problemas de qualidade):
 - Valores 32-bit (`uint32`, `float32`) ocupam **dois registos de 16 bits** com ordem de
@@ -940,3 +940,14 @@ código e explica-o; ver CLAUDE.md.)*
      23-11, com 100 % de leituras GOOD e o sinal `state` com só 3 amostras em 2 dias. O G3 deu `pass` na mesma.
      Investigado: ver o item "MOTOR-01 sem dados" acima e o ADR-024 (29-11: a correção já está neste disco, por rever).
    - ⬜ Depois: o dashboard executivo, B1 (Superset) e a semana de medição da memória (P1).
+40. 🟡 (2026-12-03) **Fase 8 planeada: ADR-027** (por rever). Escolhas aceites pelo Stéphane: histórico gerado offline
+    com o simulador (`ml-history`) + `drift` agendado na Oracle para validar ao vivo; T1 avaria nas próximas 6 h (recall
+    com ≤ 1 falso/ativo/semana, baseline: limiar de vibração) e T2 temperatura da hora seguinte (MAE, 3 baselines);
+    MLflow sem servidor permanente (base no Postgres, artefactos no SeaweedFS, interface a pedido); modelos leves
+    (HistGradientBoosting, Isolation Forest). Acrescentado pelo Stéphane (03-12): **T4 degradação lenta dos
+    equipamentos** (tendência do rendimento/COP/kWh/m³; cenário novo `wear`) e **T5 saúde dos sensores** (resíduo
+    medido − esperado; cenário novo `sensor_bias`). Plano de 10 passos no ADR-027 §7.
+    **Progresso (05-12):** passos 2–7 feitos (cenários `wear`/`sensor_bias`, ponto de funcionamento variável,
+    gerador, features/etiquetas com auditoria de leakage, MLflow, baselines, modelos); sensor novo
+    `CHILLER-01.ambient_temp`; histórico `ml-history-v3` (180 dias) para afinar e `ml-holdout-v1` (semente 28) só para
+    o número final. Detalhe e números no ADR-027 §7. A seguir: passo 8 (inferência diária → dashboard).

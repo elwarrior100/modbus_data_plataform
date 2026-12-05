@@ -54,6 +54,11 @@ async def test_new_signals_are_in_the_tree_good_and_decoded(stack):
     units = await (await flow.get_child(f"{stack.ns}:EngineeringUnits")).read_value()
     eu_range = await (await flow.get_child(f"{stack.ns}:EURange")).read_value()
     assert units.DisplayName.Text == "m³/h" and (eu_range.Low, eu_range.High) == (0.0, 300.0)
+    # a temperatura exterior (05-12): int16 com sinal, intervalo -20 a 50 °C
+    assert 24 < (await stack.wait_for("CHILLER-01.ambient_temp", GOOD, timeout=15)).Value.Value < 26
+    amb = stack.node("CHILLER-01.ambient_temp")
+    eu_range = await (await amb.get_child(f"{stack.ns}:EURange")).read_value()
+    assert (eu_range.Low, eu_range.High) == (-20.0, 50.0)
 
 
 async def test_comms_gap_turns_variables_bad_without_a_value_then_recovers(stack):

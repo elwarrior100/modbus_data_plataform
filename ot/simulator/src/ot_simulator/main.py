@@ -28,6 +28,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plan", help='plano de produção (YAML), ou "builtin" para o que vem com o simulador')
     p.add_argument("--trip-rate-per-day", type=float, default=0.0,
                    help="avarias aleatórias por ativo e por dia a funcionar (0 = nenhuma)")
+    # Ao vivo fica, por agora, o ponto fixo: com o variável o G3-06 (PSI das médias horárias) avisa quase todos os
+    # dias, porque assume horas independentes e a carga muda por turno e por dia (ADR-027, passo 2b). O histórico do ML
+    # usa o variável (tools/ml_history.py).
+    p.add_argument("--variable", action="store_true",
+                   help="ponto de funcionamento variável: carga por turno, ambiente, sobressaltos (operating.py)")
     return p
 
 
@@ -38,8 +43,10 @@ def run_ticks(plant: Plant, period: float, stop: threading.Event) -> None:
 
 async def serve(args) -> None:
     plan = load_plan(args.plan) if args.plan else None
-    plant = Plant(DEVICES, SystemClock(), args.seed, plan=plan, trip_rate_per_day=args.trip_rate_per_day)
-    log.info("plano: %s; avarias aleatórias: %.2f por ativo e por dia", args.plan or "nenhum", args.trip_rate_per_day)
+    plant = Plant(DEVICES, SystemClock(), args.seed, plan=plan, trip_rate_per_day=args.trip_rate_per_day,
+                  variable=args.variable)
+    log.info("plano: %s; avarias aleatórias: %.2f por ativo e por dia; ponto de funcionamento %s", args.plan or "nenhum",
+             args.trip_rate_per_day, "variável" if args.variable else "fixo")
     if args.scenarios:
         log.info("%d cenários carregados de %s", plant.engine.load_file(args.scenarios), args.scenarios)
     stop = threading.Event()

@@ -31,32 +31,34 @@ def _incidents(plant: Plant) -> None:
     a("MOTOR-01", "planned_stop", duration=7200, start_in=_at(6, 2))                                             # parado 2 h (ADR-019)
 
 
-def generate(days: int = 7, poll_s: int = 30, seed: int = 42, *, start: datetime = START, incidents=_incidents,
-             plan=None, seconds: int | None = None) -> list[Event]:
-    """`start`, `incidents`, `plan` e `seconds` (em vez de `days`) servem o dia sintético do gold (tests/fixture_gold.py)."""
-    clock = FakeClock(start_time=start.timestamp())
-    plant = Plant(DEVICES, clock, seed=seed, plan=plan)
-    incidents(plant)
-    tags = {t.node_id: t for t in load_catalog()}
-    last: dict[str, tuple] = {}
-    events: list[Event] = []
-    seen: set[str] = set()                                       # como o spool: event_id repetido é ignorado
+class Gateway:
+    """O gateway imitado sobre uma fábrica simulada: `poll()` lê os dispositivos e acrescenta a `events` só o que mudou.
+    Separado de `generate` para o gerador de histórico do ML (tools/ml_history.py) poder esvaziar `events` aos bocados
+    (120 dias não cabem numa lista)."""
 
-    def publish(node, raw, status, source_dt):
-        if last.get(node) == (raw, status):                      # o gateway só escreve quando muda
+    def __init__(self, plant: Plant, clock: FakeClock):
+        self.plant, self.clock = plant, clock
+        self.tags = {t.node_id: t for t in load_catalog()}
+        self.last: dict[str, tuple] = {}
+        self.events: list[Event] = []
+        self.seen: set[str] = set()                              # como o spool: event_id repetido é ignorado
+
+    def publish(self, node, raw, status, source_dt):
+        if self.last.get(node) == (raw, status):                 # o gateway só escreve quando muda
             return
-        last[node] = (raw, status)
-        now = datetime.fromtimestamp(clock.time(), timezone.utc)
+        self.last[node] = (raw, status)
+        now = datetime.fromtimestamp(self.clock.time(), timezone.utc)
         ev = Event.build("ot-gateway", node, raw, status, to_us(source_dt), to_us(now),
                          to_us(now + timedelta(milliseconds=50)))
-        if ev.event_id in seen:      # ex.: o relógio do dispositivo volta atrás ao fim do clock_skew e repete source_ts+valor
+        if ev.event_id in self.seen:  # ex.: o relógio do dispositivo volta atrás ao fim do clock_skew e repete source_ts+valor
             return
-        seen.add(ev.event_id)
-        events.append(ev)
+        self.seen.add(ev.event_id)
+        self.events.append(ev)
 
-    def poll():
-        now = datetime.fromtimestamp(clock.time(), timezone.utc)
-        for dev in plant.devices.values():
+    def poll(self):
+        publish, tags = self.publish, self.tags
+        now = datetime.fromtimestamp(self.clock.time(), timezone.utc)
+        for dev in self.plant.devices.values():
             name, spec = dev.spec.name, dev.spec
             publish(f"ns=2;s={name}.Connected", json.dumps(dev.online), GOOD, now)
             device_time = datetime.fromtimestamp(dev.values["device_clock"], timezone.utc)
@@ -82,12 +84,20 @@ def generate(days: int = 7, poll_s: int = 30, seed: int = 42, *, start: datetime
                 publish(node, json.dumps(bool(dev.coils.get(0))) if dev.online else None, GOOD if dev.online else BAD_NO_COMM,
                         device_time if dev.online else now)
 
-    poll()
+
+def generate(days: int = 7, poll_s: int = 30, seed: int = 42, *, start: datetime = START, incidents=_incidents,
+             plan=None, seconds: int | None = None) -> list[Event]:
+    """`start`, `incidents`, `plan` e `seconds` (em vez de `days`) servem o dia sintético do gold (tests/fixture_gold.py)."""
+    clock = FakeClock(start_time=start.timestamp())
+    plant = Plant(DEVICES, clock, seed=seed, plan=plan)
+    incidents(plant)
+    gateway = Gateway(plant, clock)
+    gateway.poll()
     for _ in range((seconds if seconds is not None else days * 86400) // poll_s):
         clock.advance(poll_s)
         plant.step()
-        poll()
-    return events
+        gateway.poll()
+    return gateway.events
 
 
 def bronze_files(events: list[Event]) -> dict[str, bytes]:

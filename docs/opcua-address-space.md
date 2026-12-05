@@ -37,7 +37,8 @@ Os nomes dos sinais, tipos, escalas e intervalos são os de `docs/register-map.m
 compara as duas fontes.
 
 Desde 2026-11-22 (ADR-019, D11) há mais quatro medidas analógicas, sem nada de novo no gateway além da
-configuração: `PUMP-01.power_kw`, `PUMP-01.inlet_pressure`, `MOTOR-01.power_kw` e `CHILLER-01.chw_flow`.
+configuração: `PUMP-01.power_kw`, `PUMP-01.inlet_pressure`, `MOTOR-01.power_kw` e `CHILLER-01.chw_flow`. Desde
+2026-12-05 (ADR-027 passo 7) há mais uma: `CHILLER-01.ambient_temp`, a temperatura do ar exterior.
 
 ### 2.1 Unidades (`EngineeringUnits`)
 

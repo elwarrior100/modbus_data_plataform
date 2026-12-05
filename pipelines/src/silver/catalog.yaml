@@ -33,5 +33,6 @@ tags:
   - {node_id: "ns=2;s=CHILLER-01.outlet_temp", asset: CHILLER-01, tag: outlet_temp, kind: analog, unit: CEL, eu_min: 0.0, eu_max: 30.0, hold_s: 300}
   - {node_id: "ns=2;s=CHILLER-01.power_kw", asset: CHILLER-01, tag: power_kw, kind: analog, unit: KWT, eu_min: 0.0, eu_max: 500.0, moves_with_run: true}
   - {node_id: "ns=2;s=CHILLER-01.chw_flow", asset: CHILLER-01, tag: chw_flow, kind: analog, unit: MQH, eu_min: 0.0, eu_max: 300.0, moves_with_run: true}
+  - {node_id: "ns=2;s=CHILLER-01.ambient_temp", asset: CHILLER-01, tag: ambient_temp, kind: analog, unit: CEL, eu_min: -20.0, eu_max: 50.0, hold_s: 300}
   - {node_id: "ns=2;s=CHILLER-01.state", asset: CHILLER-01, tag: state, kind: state, enum: ['OFF', 'STANDBY', 'COOLING', 'FAULT']}
   - {node_id: "ns=2;s=CHILLER-01.device_clock", asset: CHILLER-01, tag: device_clock, kind: clock}

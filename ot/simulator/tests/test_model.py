@@ -2,6 +2,7 @@ import pytest
 
 from ot_simulator.clock import FakeClock
 from ot_simulator.model import Plant
+from ot_simulator.scenarios import ScenarioError
 from ot_simulator.spec import CHILLER, CHILLER_STATE, DEVICES, MOTOR, PUMP, STATE
 
 
@@ -292,3 +293,96 @@ def test_finished_scenarios_are_forgotten_after_an_hour(plant, clock):
     assert len(plant.engine.listing()) == 2                       # o trip acabou há pouco: ainda se vê
     run(plant, clock, 3600, step=5.0)
     assert [s["kind"] for s in plant.engine.listing()] == ["drift"]
+
+
+# --- wear e sensor_bias: a verdade conhecida das tarefas T4 e T5 do ML (ADR-027) --------------------------------------
+# Duram dias ou semanas: os testes começam o cenário no passado (start_in negativo) em vez de simularem semanas.
+DAY = 86400.0
+
+
+def mean_of(plant, clock, device, fn, seconds=120):
+    """Média de `fn(values)` amostrada a cada segundo (o ruído desaparece na média)."""
+    samples = []
+    for _ in range(int(seconds)):
+        run(plant, clock, 1.0)
+        samples.append(fn(device.values))
+    return sum(samples) / len(samples)
+
+
+def pump_efficiency(v):
+    return v["flow_rate"] * (v["outlet_pressure"] - v["inlet_pressure"]) / 36.0 / v["power_kw"]
+
+
+def test_wear_lowers_pump_efficiency_along_the_ramp_without_a_fault(plant, clock):
+    run(plant, clock, 5)
+    base = mean_of(plant, clock, pump(plant), pump_efficiency)
+    assert base == pytest.approx(0.65, abs=0.01)
+    # rampa de 28 dias, a meio: o rendimento perdeu metade de loss (0,65 × (1 − 0,05) ≈ 0,6175)
+    scn = plant.engine.activate("PUMP-01", "wear", duration=28 * DAY, params={"loss": 0.10}, start_in=-14 * DAY)
+    half = mean_of(plant, clock, pump(plant), pump_efficiency)
+    assert half == pytest.approx(0.65 * 0.95, abs=0.01)
+    # a corrente acompanha a potência; o caudal e as pressões (o trabalho útil) não mudam
+    assert pump(plant).values["motor_current"] == pytest.approx(42 / 0.95, abs=2.0)
+    assert pump(plant).values["flow_rate"] == pytest.approx(220, abs=15)
+    assert pump(plant).state == STATE["RUNNING"] and not pump(plant).coils[0]
+    plant.engine.cancel(scn.id)                                  # "reparação": volta ao normal
+    assert mean_of(plant, clock, pump(plant), pump_efficiency) == pytest.approx(0.65, abs=0.01)
+
+
+def test_wear_holds_after_the_ramp_until_cancelled(plant, clock):
+    plant.engine.activate("MOTOR-01", "wear", duration=7 * DAY, params={"loss": 0.2}, start_in=-30 * DAY)
+    m = motor(plant)
+    mechanical = lambda v: v["torque"] * v["speed_rpm"] * 2 * 3.141592653589793 / 60 / 1000 / v["power_kw"]
+    assert mean_of(plant, clock, m, mechanical) == pytest.approx(0.93 * 0.8, abs=0.015)
+    assert m.values["current"] == pytest.approx(40 / 0.8, abs=2.0)
+    assert m.state == STATE["RUNNING"]
+
+
+def test_wear_lowers_the_chiller_cop(plant, clock):
+    cop = lambda v: v["chw_flow"] * 4.19 * (v["inlet_temp"] - v["outlet_temp"]) / 3.6 / v["power_kw"]
+    run(plant, clock, 5)
+    base = mean_of(plant, clock, chiller(plant), cop, seconds=300)
+    plant.engine.activate("CHILLER-01", "wear", duration=10 * DAY, params={"loss": 0.15}, start_in=-10 * DAY)
+    worn = mean_of(plant, clock, chiller(plant), cop, seconds=300)
+    assert worn / base == pytest.approx(0.85, abs=0.03)
+
+
+def test_sensor_bias_grows_with_time_and_the_physics_does_not_change(plant, clock):
+    run(plant, clock, 5)
+    # 1 % do intervalo por dia, há 3 dias: flow_rate (0–500 m³/h) lê +15 m³/h
+    plant.engine.activate("PUMP-01", "sensor_bias", params={"signal": "flow_rate", "pct_per_day": 1.0}, start_in=-3 * DAY)
+    p = pump(plant)
+    assert mean_of(plant, clock, p, lambda v: v["flow_rate"]) == pytest.approx(235, abs=1.5)
+    # a potência é calculada com o caudal verdadeiro: não sobe (é isso que deixa o T5 ver o resíduo)
+    assert mean_of(plant, clock, p, lambda v: v["power_kw"]) == pytest.approx(220 * 2.7 / 36 / 0.65, abs=0.5)
+    # mais 2 dias: o desvio cresce para +25 m³/h
+    clock.advance(2 * DAY)
+    assert mean_of(plant, clock, p, lambda v: v["flow_rate"]) == pytest.approx(245, abs=1.5)
+
+
+def test_sensor_bias_can_be_negative_and_ends_with_its_duration(plant, clock):
+    # bearing_temp (−20–150 °C, intervalo 170): −2 %/dia há 1 dia = −3,4 °C; a duração é a recalibração
+    plant.engine.activate("PUMP-01", "sensor_bias", duration=1.5 * DAY,
+                          params={"signal": "bearing_temp", "pct_per_day": -2.0}, start_in=-1 * DAY)
+    p = pump(plant)
+    assert mean_of(plant, clock, p, lambda v: v["bearing_temp"]) == pytest.approx(55 - 3.4, abs=0.4)
+    clock.advance(DAY)
+    assert mean_of(plant, clock, p, lambda v: v["bearing_temp"]) == pytest.approx(55, abs=0.4)
+
+
+def test_sensor_bias_leaves_the_stopped_zero_alone(plant, clock):
+    plant.engine.activate("PUMP-01", "sensor_bias", params={"signal": "flow_rate", "pct_per_day": 2.0}, start_in=-DAY)
+    plant.engine.activate("PUMP-01", "planned_stop", duration=600)
+    run(plant, clock, 30)
+    assert pump(plant).values["flow_rate"] == 0.0               # parado continua a ser exatamente 0,0
+
+
+def test_wear_and_sensor_bias_validation(plant):
+    with pytest.raises(ScenarioError):
+        plant.engine.activate("PUMP-01", "wear")                 # sem duração (a rampa)
+    with pytest.raises(ScenarioError):
+        plant.engine.activate("PUMP-01", "wear", duration=DAY, params={"loss": 1.5})
+    with pytest.raises(ScenarioError):
+        plant.engine.activate("PUMP-01", "sensor_bias")          # sem sinal
+    with pytest.raises(ScenarioError):
+        plant.engine.activate("PUMP-01", "sensor_bias", params={"signal": "flow_rate", "pct_per_day": "muito"})

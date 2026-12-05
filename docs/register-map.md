@@ -112,10 +112,16 @@ Coil 0 (`alarm`): ligado se `vibration_rms ≥ 10` ou `winding_temp ≥ 120`; hi
 | 2–3 | 40003–04 | `power_kw` | float32 | ×1 | kW | 0 – 500 | 1 s |
 | 4 | 40005 | `state` | uint16 | enum | — | ver 5.1 | à mudança |
 | 5 | 40006 | `chw_flow` | uint16 | ×0.1 | m³/h | 0 – 300 | 5 s |
+| 6 | 40007 | `ambient_temp` | int16 | ×0.1 | °C | -20 – 50 | 10 s |
 | 20–21 | 40021–22 | `device_clock` | uint32 | ×1 | s (epoch UTC) | — | 1 s |
 
 `chw_flow` (caudal de água gelada, desde 2026-11-22): com a diferença entre `inlet_temp` e `outlet_temp` dá a potência
 de frio (caudal × 4,19 × ΔT ÷ 3,6, em kW), e com o `power_kw` o COP.
+
+`ambient_temp` (temperatura do ar exterior, desde 2026-12-05, ADR-027 passo 7): o chiller é arrefecido a ar e mede-a.
+Não depende do estado. No modo estável fica nos 25 °C; com `--variable` segue a estação, o dia e o tempo — é o
+ambiente de onde partem as temperaturas de todos os ativos e que baixa o COP. Sem ela, os modelos do ML viam o tempo
+que faz como um desvio.
 
 ### 5.1 Enum `state` do chiller
 
@@ -153,6 +159,7 @@ ao longo do dia (±2 % em temperaturas e potência).
 | `CHILLER-01.outlet_temp` | 7.0 °C | 0.1 |
 | `CHILLER-01.power_kw` | 120 kW | 2 |
 | `CHILLER-01.chw_flow` | 103 m³/h | 1 |
+| `CHILLER-01.ambient_temp` | 25.0 °C | 0.1 |
 | `PUMP-01.inlet_pressure` | 2.3 bar | 0.02 |
 | `PUMP-01.power_kw` | ≈ 25 kW (derivada) | 0.2 |
 | `MOTOR-01.power_kw` | ≈ 30 kW (derivada) | 0.2 |
@@ -179,7 +186,7 @@ Em `FAULT`, `STOPPED` ou `MAINTENANCE` (no chiller, `FAULT` ou `OFF`) a máquina
 | `PUMP-01.outlet_pressure` | 2.3 bar, a pressão da aspiração |
 | `bearing_temp`, `winding_temp` | arrefecem até 25 °C (constante de tempo de 15 e 20 min), com ruído |
 | `CHILLER-01.outlet_temp` | aproxima-se da entrada, 12 °C (10 min) |
-| `inlet_pressure`, `CHILLER-01.inlet_temp`, `device_clock` | não dependem do estado |
+| `inlet_pressure`, `CHILLER-01.inlet_temp`, `CHILLER-01.ambient_temp`, `device_clock` | não dependem do estado |
 
 **Consequência a jusante:** o gateway só escreve ao mudar, por isso um sinal parado a 0 deixa de gerar amostras.
 Isto não é um sensor preso, e o G2-06 sabe distingui-lo (ver `docs/gates-contract.md`).
@@ -194,7 +201,7 @@ jusante** (é o que os gates da Fase 5 têm de apanhar).
 | Cenário | Efeito no simulador | Como se deteta |
 |---|---|---|
 | `normal` | perfil da secção 7 | linha de base |
-| `drift` | `vibration_rms` e `bearing_temp` (bomba) ou `vibration_rms` e `winding_temp` (motor) sobem linearmente durante `duration_s` (a rampa) até ao alarme e à falha (`state = FAULT`); a falha **mantém-se** até o cenário ser cancelado, ou até `hold_s` segundos depois da rampa | tendência de subida; é o *ground truth* do ML (a hora da falha é conhecida) |
+| `drift` | `vibration_rms` e `bearing_temp` (bomba) ou `vibration_rms` e `winding_temp` (motor) sobem durante `duration_s` (a rampa) até ao alarme e à falha (`state = FAULT`): linearmente por omissão, ou a acelerar no fim com `shape` > 1 (o desvio é progresso^`shape`, como um rolamento a degradar-se); a falha **mantém-se** até o cenário ser cancelado, ou até `hold_s` segundos depois da rampa | tendência de subida; é o *ground truth* do ML (a hora da falha é conhecida) |
 | `sensor_stuck` | um sinal congela no último valor e nunca mais muda (os outros continuam) | variância nula numa janela, com o resto do ativo a variar |
 | `spike` | um sinal salta para um valor fora do normal durante 1–3 amostras e volta | valor fora do `EURange` ou salto isolado |
 | `noise_burst` | o desvio do ruído de um sinal multiplica-se por K durante T segundos | variância anormal numa janela |
@@ -204,9 +211,25 @@ jusante** (é o que os gates da Fase 5 têm de apanhar).
 | `trip` | avaria súbita: `state = FAULT` e o ativo parado (7.1) durante `duration_s` (por omissão 900 s); alarme ligado | entrada em `FAULT`: conta para o MTBF e o MTTR |
 | `planned_stop` | paragem planeada: `STOPPED` (chiller `OFF`) durante `duration_s` | tempo parado que não é avaria |
 | `maintenance` | manutenção: `MAINTENANCE` (chiller `OFF`) durante `duration_s` | idem |
+| `wear` | desgaste lento sem avaria: o rendimento multiplica-se por (1 − `loss` × progresso) ao longo da rampa `duration_s` (`loss` por omissão 0,10); sobem a `power_kw` e a corrente (bomba `motor_current`, motor `current`), o trabalho útil (caudal, pressões, binário, frio) não muda. Fica até ser cancelado (ou `hold_s` depois da rampa) | rendimento, COP e kWh/m³ do gold a piorar ao longo de dias; é a verdade conhecida do T4 do ML (ADR-027) |
+| `sensor_bias` | um sensor descalibra: a leitura de `signal` ganha um desvio que cresce `pct_per_day` % do intervalo do sinal por dia (por omissão 1; pode ser negativo); a física não muda (as potências derivadas usam o valor verdadeiro). Parado, os sinais que vão exatamente a 0 ficam a 0. `duration_s` opcional (= a recalibração) | resíduo entre o medido e o esperado a crescer; é a verdade conhecida do T5 do ML (ADR-027). O G2 só o vê quando sai do intervalo válido |
 
 Desde 2026-11-22 o `drift` também **para** a máquina quando chega à falha: em `FAULT` a vibração e o caudal vão a 0
 e as temperaturas arrefecem. Antes a máquina "avariada" continuava a vibrar, o que uma máquina real que dispara não faz.
+
+**Ponto de funcionamento variável** (`--variable`; ADR-027, passo 2b; `ot_simulator/operating.py`). Por omissão os
+ativos estão sempre no ponto nominal da secção 7. Com `--variable` (e no histórico do ML, `tools/ml_history.py`):
+- a **carga** de cada ativo muda entre 55 % e 100 %: um nível por dia (mais baixo ao fim de semana), um alvo por turno
+  à volta dele, passagem suave entre turnos (15 min) e uma pequena vagueação;
+- o **ambiente** (partilhado) muda com a estação, o dia e a noite e o "tempo"; as temperaturas dos ativos partem dele
+  e arrefecem até ele quando param;
+- a física segue a carga: caudal e pressão da bomba (curva com o melhor rendimento a 85 % do caudal), velocidade e
+  binário do motor (rendimento mais baixo com pouca carga), ΔT da água gelada e COP do chiller (carga parcial e calor
+  lá fora); as correntes, as potências e a vibração acompanham;
+- **sobressaltos benignos**: vibração a mais durante uns minutos depois de cada arranque, e ≈ 1 episódio a cada 2
+  dias a funcionar de +1 a +3 mm/s durante 15–90 min, que não acaba em avaria nem chega ao alarme.
+Com carga 1 e 25 °C os valores são os nominais da secção 7. Ao vivo fica, por agora, o ponto fixo: com o variável o
+G3-06 (PSI das médias horárias) avisa quase todos os dias, porque assume horas independentes.
 
 **Avarias aleatórias** (`--trip-rate-per-day N`, variável `TRIP_RATE_PER_DAY` no contentor): em média N avarias
 (`trip`) por ativo e por dia a funcionar, com duração aleatória (média de 20 min, entre 2 e 120). Por omissão 0.

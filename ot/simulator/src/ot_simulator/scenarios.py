@@ -7,18 +7,30 @@ from pathlib import Path
 import yaml
 
 KINDS = ("drift", "sensor_stuck", "spike", "noise_burst", "comms_gap", "clock_skew", "power_cycle",
-         "trip", "planned_stop", "maintenance")
+         "trip", "planned_stop", "maintenance", "wear", "sensor_bias")
 # trip: avaria súbita (FAULT) · planned_stop: paragem planeada (STOPPED) · maintenance: manutenção (MAINTENANCE).
 # Nos três o ativo fica parado; ao acabar passa por STARTING e volta a funcionar (ADR-019, D11 F5).
+# wear: desgaste lento, o rendimento (ou o COP) desce sem avaria · sensor_bias: um sensor descalibra devagar.
+# São a verdade conhecida das tarefas T4 e T5 do ML (ADR-027).
 STOPS = ("trip", "maintenance", "planned_stop")          # por ordem de prioridade, se houver mais do que um ativo
 DEFAULT_DURATION = {"spike": 3.0, "power_cycle": 10.0, "trip": 900.0}
-NEEDS_DURATION = ("drift", "comms_gap", "planned_stop", "maintenance")
-NEEDS_SIGNAL = ("sensor_stuck", "spike", "noise_burst")
+NEEDS_DURATION = ("drift", "comms_gap", "planned_stop", "maintenance", "wear")
+NEEDS_SIGNAL = ("sensor_stuck", "spike", "noise_burst", "sensor_bias")
+RAMPS = ("drift", "wear")                                # `duration` é a rampa; o efeito fica até ser cancelado
+WEAR_LOSS = 0.10              # wear: perda relativa do rendimento no fim da rampa (0,65 → 0,585 na bomba)
+BIAS_PCT_PER_DAY = 1.0        # sensor_bias: desvio que cresce, em % do intervalo do sinal (eu_max − eu_min) por dia
 FORGET_AFTER_S = 3600.0                                  # cenários acabados há mais do que isto saem da lista
 
 
 class ScenarioError(ValueError):
     pass
+
+
+def _number(params: dict, key: str, default: float) -> float:
+    try:
+        return float(params.get(key, default))
+    except (TypeError, ValueError):
+        raise ScenarioError(f"params.{key} tem de ser um número") from None
 
 
 @dataclass
@@ -32,9 +44,10 @@ class Scenario:
     started: bool = False
 
     def _end(self) -> float | None:
-        """Fim da janela ativa. No drift, `duration` é só a rampa: a falha mantém-se até ser
-        cancelada (ou até `hold_s` depois do fim da rampa, se indicado)."""
-        if self.kind == "drift":
+        """Fim da janela ativa. No drift e no wear, `duration` é só a rampa: a falha (ou o desgaste) mantém-se até
+        ser cancelada (ou até `hold_s` depois do fim da rampa, se indicado), como uma máquina que só melhora com uma
+        reparação."""
+        if self.kind in RAMPS:
             hold = self.params.get("hold_s")
             return None if hold is None else self.start + self.duration + float(hold)
         return None if self.duration is None else self.start + self.duration
@@ -74,6 +87,12 @@ class ScenarioEngine:
             raise ScenarioError(f"ativo desconhecido: {asset}")
         if kind in NEEDS_SIGNAL and "signal" not in params:
             raise ScenarioError(f"{kind} requer params.signal")
+        if kind == "wear" and not 0.0 < _number(params, "loss", WEAR_LOSS) < 1.0:
+            raise ScenarioError("wear: params.loss tem de estar em ]0, 1[")
+        if kind == "drift" and not _number(params, "shape", 1.0) > 0.0:
+            raise ScenarioError("drift: params.shape tem de ser > 0")
+        if kind == "sensor_bias":
+            _number(params, "pct_per_day", BIAS_PCT_PER_DAY)       # pode ser negativo: o sensor lê a menos
         if duration is None:
             duration = DEFAULT_DURATION.get(kind)
         if kind in NEEDS_DURATION and duration is None:

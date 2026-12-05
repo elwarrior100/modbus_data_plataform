@@ -29,4 +29,5 @@ nodes:
   "ns=2;s=CHILLER-01.power_kw": double
   "ns=2;s=CHILLER-01.state": uint16
   "ns=2;s=CHILLER-01.chw_flow": double
+  "ns=2;s=CHILLER-01.ambient_temp": double
   "ns=2;s=CHILLER-01.device_clock": datetime

@@ -49,6 +49,8 @@ class DeviceSpec:
     stopped_state: int = STATE["STOPPED"]
     maintenance_state: int = STATE["MAINTENANCE"]
     drift_deltas: dict = field(default_factory=dict)   # variação máxima do cenário drift
+    # o que o cenário wear faz subir (÷ rendimento): a potência elétrica e, onde há, a corrente que a acompanha
+    wear_signals: tuple[str, ...] = ("power_kw",)
     initial_run_hours: float = 12_345.0
 
     def signal(self, name: str) -> Signal:
@@ -84,6 +86,7 @@ PUMP = DeviceSpec(
     ),
     alarm_rules=(AlarmRule("vibration_rms", 12, 10), AlarmRule("bearing_temp", 90, 85)),
     drift_deltas={"vibration_rms": 25.0, "bearing_temp": 50.0},
+    wear_signals=("power_kw", "motor_current"),
 )
 
 MOTOR = DeviceSpec(
@@ -101,6 +104,7 @@ MOTOR = DeviceSpec(
     ),
     alarm_rules=(AlarmRule("vibration_rms", 10, 8), AlarmRule("winding_temp", 120, 110)),
     drift_deltas={"vibration_rms": 20.0, "winding_temp": 60.0},
+    wear_signals=("power_kw", "current"),
 )
 
 CHILLER = DeviceSpec(
@@ -112,6 +116,9 @@ CHILLER = DeviceSpec(
         Signal("state", 4, "uint16", 1, "", 0, 3, 0),
         # caudal de água gelada: com o ΔT dá a potência de frio (≈ 103 × 4,19 × 5 ÷ 3,6 ≈ 600 kW, COP ≈ 5)
         Signal("chw_flow", 5, "uint16", 0.1, "m3/h", 0, 300, 5, 103, 1, idle=0.0),
+        # temperatura do ar exterior (o chiller é arrefecido a ar e mede-a; desde 2026-12-05, ADR-027 passo 7): não
+        # depende do estado; no modo estável fica em AMBIENT, no variável segue o tempo (operating.Weather)
+        Signal("ambient_temp", 6, "int16", 0.1, "degC", -20, 50, 10, AMBIENT, 0.1),
         CLOCK(),
     ),
     state_values=dict(CHILLER_STATE),

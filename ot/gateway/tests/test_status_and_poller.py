@@ -48,7 +48,7 @@ def test_value_outside_eurange_is_uncertain_not_good():
 
 def test_blocks_are_contiguous_ranges():
     assert plan_blocks(CONFIG["PUMP-01"]) == [(0, 11), (20, 2)]      # 0–10 contíguos desde a potência e a aspiração
-    assert plan_blocks(CONFIG["CHILLER-01"]) == [(0, 6), (20, 2)]
+    assert plan_blocks(CONFIG["CHILLER-01"]) == [(0, 7), (20, 2)]     # 0–6 desde a temperatura exterior (05-12)
 
 
 def pump_link(**kw):
