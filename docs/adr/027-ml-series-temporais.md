@@ -249,6 +249,40 @@ A medição da semana (ADR-026 passo 11) passa a incluir estes pods.
    **0 diferentes**. (O `code_commit` dos runs ainda diz "alterações por commitar": repetir depois do commit.)
 8. **Inferência diária** → `ml/predictions` → `serving` → no dashboard: "risco de avaria nas próximas 6 h" e uma
    página "saúde dos ativos e sensores" (o que está a piorar, quanto e desde quando); linhagem no catálogo.
+   **Decisões do passo 8 (05-12, antes de implementar):**
+   - **I1 cadência: de hora a hora, não diária.** O T1 responde "avaria nas próximas 6 h"; a partir do gold (02:40) o
+     aviso chegava até um dia depois. Uma DAG `ml_hourly` ao minuto 40 (a silver da hora fechada fica no `main` às
+     :25) calcula um **gold provisório** do dia em curso — o MESMO `gold.build.build_day`, em memória, sem commit nem
+     G3 — e daí as mesmas features do treino. Assim não há duas versões das contas (o que daria *training/serving
+     skew*). Entre as 00:00 e as 02:40, o dia anterior ainda não tem gold: calcula-se provisório também. Só usa o que
+     chegou até à hora da corrida (a janela de receção do gold diário apanha mais 1 h de atrasos: diferença pequena,
+     registada). Recusado: inferência diária (tarde para o T1); refazer as agregações à mão a partir da silver (skew).
+   - **I2 só T1 e T2 vão para produção** (passaram no holdout). T4 e T5 ficam no backtest até passarem.
+   - **I3 o modelo aprovado vive no lakeFS da produção**, não só no MLflow: `ml/models/<tarefa>/<versão>/model.joblib`
+     + `card.json` (tag dos dados, commits, código, limiar, resultados do holdout, features), e a aprovação é um
+     ponteiro `ml/models/<tarefa>/APPROVED` (um commit à parte, como o `LATEST_STABLE`). A inferência só precisa das
+     credenciais do lakeFS que já tem (nenhum segredo novo no Airflow); o treino regista o mesmo ficheiro no MLflow.
+     O `joblib` é um pickle: só se carrega do nosso próprio lake.
+   - **I4 previsões: Postgres à hora, lakeFS ao dia.** Cada hora escreve em `serving.ml.predictions` (o que o
+     Superset lê); uma vez por dia (na `gold_daily`, depois da release) as previsões do dia vão para o lakeFS
+     (`ml/predictions/dt=D/data.parquet`, um commit). Um commit por hora duplicaria os commits do lake (ADR-020).
+   - **I5 aviso honesto no dashboard:** o simulador ao vivo está no modo fixo e sem `drift` até ao passo 9; os modelos
+     treinaram no modo variável. Até lá as previsões ao vivo não querem dizer nada (risco ~0 sempre): o passo 8 prova
+     o caminho, o passo 9 liga o mundo do treino.
+   *Feito a 05-12 no local (código por rever e por commitar):* `ml/registry.py` (publicar ≠ aprovar; recusa um modelo
+   de outra versão do scikit-learn, que passa a dependência principal, versão exata, para ir na imagem), `ml/train.py`
+   (T1 e T2 com todo o `ml-history-v3`, limiar do T1 por validação cruzada com purga; cartão com dados, código,
+   versões e o resultado do holdout; registado no MLflow `kind=final`), `ml/live.py` (gold provisório = `build_day`
+   em memória; previsões; `ml.predictions` no Postgres; `publish_day` para o lakeFS), DAG `ml_hourly` (:40,
+   `catchup=False`), tarefa `ml_predictions` na `gold_daily`, linhagem no OpenMetadata (gold → `ml_hourly` →
+   `serving.ml.predictions` → dashboard) e, na plataforma, o esquema `ml` com leitura para o `superset_reader` e três
+   gráficos + uma nota honesta no dashboard executivo (gerador e YAML exportado). Testes: o gold provisório é igual
+   ao gold oficial do mesmo dia (as 3 tabelas, linha a linha); previsões só nas horas a funcionar; publicar não
+   aprova. **Verificado no cluster local:** modelos `v1` publicados e aprovados no `industrial-lake` local (cartão
+   com código "por commitar" — refazer como `v2` depois do commit), 6 horas reais inferidas a ~4 s cada (o lake
+   local não tem gold diário: tudo provisório), risco ~0 (como esperado, I5), T2 55,3 °C previsto vs 55,2 medido;
+   dashboard importado no Superset local e os 3 gráficos novos devolvem dados pela API. **Falta:** a DAG no Airflow
+   (precisa da imagem nova, que a CI só constrói a partir do `main`), o commit e o push dos dois repositórios.
 9. **`drift`, `wear` e `sensor_bias` agendados** no simulador da Oracle (raros, a horas aleatórias) e **promoção**;
    memória medida. **Decidir antes:** com G3 `warn` o `LATEST_STABLE` não avança sozinho, e o G3-06 (mudança de
    distribuição) avisou em 117 dos 120 dias do histórico; com estes cenários na produção o ponteiro pode ficar parado.

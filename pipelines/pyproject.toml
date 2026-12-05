@@ -9,6 +9,8 @@ dependencies = [
     "psycopg[binary]>=3.3.8",
     "pyarrow>=24.0.0",
     "pyyaml>=6.0.3",
+    # a inferência na imagem do Airflow (ADR-027 passo 8): versão EXATA, a do treino (ml/registry.py confere-a)
+    "scikit-learn==1.9.1",
 ]
 
 [dependency-groups]
@@ -20,7 +22,6 @@ dev = [
 ml = [
     "boto3>=1.44.18",
     "mlflow==3.18.0",
-    "scikit-learn>=1.9",
 ]
 
 [build-system]

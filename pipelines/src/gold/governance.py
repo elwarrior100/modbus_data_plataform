@@ -62,7 +62,17 @@ CHARTS = {  # nome no Superset: tipo no OpenMetadata
     "Disponibilidade": "Text", "Consumo específico da bomba": "Text", "COP do chiller": "Text",
     "Cobertura dos dados": "Text", "Por ativo e turno": "Table", "Disponibilidade por dia": "Bar",
     "Energia por dia e ativo": "Bar",
+    # as previsões do ML (modbus ADR-027 passo 8)
+    "Risco de avaria nas próximas 6 h": "Line", "Alarmes do ML": "Text",
+    "Temperatura da hora seguinte: prevista e medida": "Line",
 }
+# o ML (ADR-027 passo 8): a DAG ml_hourly lê o gold (provisório, o mesmo código) e escreve serving.ml.predictions
+ML_PIPELINE, ML_TABLE = "ml_hourly", "predictions"
+ML_SOURCES = ("fact_tag_hour", "fact_asset_hour", "fact_tag_minute")
+ML_COLUMNS = [("asset_id", "STRING"), ("hour_utc", "TIMESTAMP"), ("task", "STRING"), ("as_of", "TIMESTAMP"),
+              ("score", "DOUBLE"), ("threshold", "DOUBLE"), ("alarm", "BOOLEAN"), ("signal", "STRING"),
+              ("current", "DOUBLE"), ("predicted", "DOUBLE"), ("model_version", "STRING"), ("provisional", "BOOLEAN"),
+              ("lake_commit", "STRING"), ("created_at", "TIMESTAMP")]
 
 
 def _q(fqn: str) -> str:
@@ -158,6 +168,7 @@ def _bi_layer(c: Client, data: dict, ops: dict) -> dict:
                                     "lineageDetails": {"pipeline": {"id": gold_pipeline["id"], "type": "pipeline"},
                                                        "description": "gold_daily, tarefa serve (gold/serving.py)"}}})
         views[view] = v
+    ml = _ml_layer(c, data)
     c.put("/services/dashboardServices", {
         "name": DASHBOARD_SERVICE, "serviceType": "CustomDashboard",
         "description": "Superset da plataforma (ADR-026 S3); dashboards como código em platform/k8s/superset/assets",
@@ -175,4 +186,29 @@ def _bi_layer(c: Client, data: dict, ops: dict) -> dict:
         c.put("/lineage", {"edge": {"fromEntity": {"id": v["id"], "type": "table"},
                                     "toEntity": {"id": dash["id"], "type": "dashboard"},
                                     "lineageDetails": {"description": "dataset do Superset (vista gold.* com dim_asset)"}}})
-    return {"serving_views": len(views), "dashboard": dash["fullyQualifiedName"], "charts": len(charts)}
+    c.put("/lineage", {"edge": {"fromEntity": {"id": ml["id"], "type": "table"}, "toEntity": {"id": dash["id"], "type": "dashboard"},
+                                "lineageDetails": {"description": "dataset do Superset \"Previsões do ML (por hora)\""}}})
+    return {"serving_views": len(views), "dashboard": dash["fullyQualifiedName"], "charts": len(charts),
+            "ml_table": ml["fullyQualifiedName"]}
+
+
+def _ml_layer(c: Client, data: dict) -> dict:
+    """serving.ml.predictions e a DAG ml_hourly, com a linhagem gold (lake) → previsões (ADR-027 passo 8)."""
+    c.put("/databaseSchemas", {"name": "ml", "database": f"{SERVING_SERVICE}.{SERVING_DB}",
+                               "description": "previsões do ML, de hora a hora (só leitura: superset_reader)"})
+    pipeline = c.put("/pipelines", {"name": ML_PIPELINE, "service": PIPELINE_SERVICE,
+                                    "description": "inferência de hora a hora (:40): gold provisório do dia (o mesmo "
+                                                   "gold.build), features do treino, modelos aprovados no lakeFS "
+                                                   "(ml/models/*/APPROVED) → serving.ml.predictions (ml/live.py)"})
+    _own_and_tag(c, "pipelines", pipeline["fullyQualifiedName"], data, [])
+    table = c.put("/tables", {"name": ML_TABLE, "databaseSchema": f"{SERVING_SERVICE}.{SERVING_DB}.ml",
+                              "description": "T1 risco de avaria nas próximas 6 h (score, limiar, alarme) e T2 temperatura "
+                                             "da hora seguinte, por ativo e hora fechada; modelo e versão aprovados",
+                              "columns": [{"name": n, "dataType": t} for n, t in ML_COLUMNS]})
+    _own_and_tag(c, "tables", table["fullyQualifiedName"], data, ["Tier.Tier3", "PII.NonSensitive"])
+    for src in ML_SOURCES:
+        g = c.get(f"/tables/name/{_q(f'{GOLD}.{src}')}")
+        c.put("/lineage", {"edge": {"fromEntity": {"id": g["id"], "type": "table"}, "toEntity": {"id": table["id"], "type": "table"},
+                                    "lineageDetails": {"pipeline": {"id": pipeline["id"], "type": "pipeline"},
+                                                       "description": "ml_hourly (ml/live.py): features e previsões"}}})
+    return table

@@ -951,3 +951,6 @@ código e explica-o; ver CLAUDE.md.)*
     gerador, features/etiquetas com auditoria de leakage, MLflow, baselines, modelos); sensor novo
     `CHILLER-01.ambient_temp`; histórico `ml-history-v3` (180 dias) para afinar e `ml-holdout-v1` (semente 28) só para
     o número final. Detalhe e números no ADR-027 §7. A seguir: passo 8 (inferência diária → dashboard).
+    **Passo 8 (05-12, no local):** inferência de hora a hora (`ml_hourly`, gold provisório com o mesmo código),
+    modelos aprovados no lakeFS (`ml/models/*/APPROVED`), `ml.predictions` no Postgres → dashboard executivo, linhagem
+    no OpenMetadata. Falta a imagem nova (CI no `main`) para a DAG correr; depois o passo 9.

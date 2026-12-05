@@ -1,0 +1,97 @@
+"""O modelo aprovado vive no lakeFS da produção (ADR-027, passo 8, I3), versionado como o resto do lake.
+
+  ml/models/<tarefa>/<versão>/model.joblib   o(s) modelo(s): {ativo: estimador} e o que a inferência precisa
+  ml/models/<tarefa>/<versão>/card.json      o "cartão": tag e commit dos dados, código, semente, limiares,
+                                              features, resultados do holdout, run do MLflow
+  ml/models/<tarefa>/APPROVED                a versão aprovada (texto): é ESTE o ponteiro que a inferência segue
+
+Publicar uma versão e aprová-la são dois passos (e dois commits), como uma release e o `LATEST_STABLE`: treinar não põe
+um modelo em produção; aprovar é uma decisão (um humano corre `python -m ml.registry approve T1 v1`). Voltar atrás é
+aprovar a versão anterior. Os hooks do lakeFS não tocam em `ml/` (só em silver/, gold/ e _releases/).
+
+O `joblib` é um pickle: carregar um pickle corre código. Aqui só se carrega do nosso próprio lake, escrito pelo
+nosso treino; nunca de um sítio que outra pessoa controle.
+"""
+import io
+import json
+import sys
+from datetime import datetime, timezone
+
+ROOT = "ml/models"
+
+
+def _paths(task: str, version: str) -> tuple[str, str]:
+    return f"{ROOT}/{task}/{version}/model.joblib", f"{ROOT}/{task}/{version}/card.json"
+
+
+def versions(lake, task: str, ref: str = "main") -> list[str]:
+    found = {p.split("/")[3] for p in lake.list(ref, f"{ROOT}/{task}/") if p.endswith("/card.json")}
+    return sorted(found, key=lambda v: int(v.lstrip("v")))
+
+
+def publish(lake, task: str, payload: dict, card: dict) -> str:
+    """Grava uma versão nova (v1, v2, …) num branch e junta-a ao main. Não a aprova."""
+    import joblib
+    version = f"v{len(versions(lake, task)) + 1}"
+    model_path, card_path = _paths(task, version)
+    buf = io.BytesIO()
+    joblib.dump(payload, buf, compress=3)
+    card = {**card, "task": task, "version": version, "published_at": datetime.now(timezone.utc).isoformat()}
+    branch = f"ml-model-{task.lower()}-{version}"
+    lake.ensure_branch(branch, "main")
+    lake.upload(branch, model_path, buf.getvalue())
+    lake.upload(branch, card_path, json.dumps(card, ensure_ascii=False, indent=1, default=str).encode())
+    lake.commit(branch, f"ml: modelo {task} {version}", {"ml_task": task, "ml_version": version,
+                                                          "data_ref": str(card.get("data_ref")),
+                                                          "code_commit": str(card.get("code_commit"))})
+    lake.merge(branch, "main", f"ml: modelo {task} {version}")
+    lake.delete_branch(branch)
+    return version
+
+
+def approve(lake, task: str, version: str) -> None:
+    """Muda o ponteiro APPROVED (um commit). A versão tem de existir."""
+    if version not in versions(lake, task):
+        raise ValueError(f"{task} {version} não existe em {ROOT}/{task}/")
+    branch = f"ml-approve-{task.lower()}-{version}"
+    lake.ensure_branch(branch, "main")
+    lake.upload(branch, f"{ROOT}/{task}/APPROVED", f"{version}\n".encode())
+    lake.commit(branch, f"ml: aprovar {task} {version}", {"ml_task": task, "ml_approved": version})
+    lake.merge(branch, "main", f"ml: aprovar {task} {version}")
+    lake.delete_branch(branch)
+
+
+def approved(lake, task: str, ref: str = "main") -> str | None:
+    try:
+        return lake.read(ref, f"{ROOT}/{task}/APPROVED").decode().strip() or None
+    except Exception:                                      # ainda não há aprovação: a inferência não corre
+        return None
+
+
+def load(lake, task: str, ref: str = "main") -> tuple[dict, dict] | None:
+    """(payload, card) da versão aprovada, ou None se não houver nenhuma aprovada."""
+    import joblib
+    version = approved(lake, task, ref)
+    if version is None:
+        return None
+    model_path, card_path = _paths(task, version)
+    card = json.loads(lake.read(ref, card_path))
+    import sklearn
+    if card.get("sklearn") and card["sklearn"] != sklearn.__version__:
+        # um modelo guardado noutra versão do scikit-learn pode carregar e dar números diferentes, sem erro
+        raise RuntimeError(f"{task} {version} foi treinado com scikit-learn {card['sklearn']}; aqui há {sklearn.__version__}")
+    return joblib.load(io.BytesIO(lake.read(ref, model_path))), card
+
+
+if __name__ == "__main__":
+    from silver.lake import Lake
+    cmd, *rest = sys.argv[1:]
+    lake = Lake.from_env()
+    if cmd == "approve":
+        approve(lake, rest[0], rest[1])
+        print(f"{rest[0]}: aprovada {rest[1]}")
+    elif cmd == "list":
+        for task in rest or ("T1", "T2"):
+            print(task, versions(lake, task), "aprovada:", approved(lake, task))
+    else:
+        raise SystemExit("uso: python -m ml.registry approve <tarefa> <versão> | list [tarefas]")

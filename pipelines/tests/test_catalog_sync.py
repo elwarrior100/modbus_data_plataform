@@ -169,5 +169,10 @@ def test_governance_goes_with_the_catalog_owners_tiers_glossary_and_the_bi_layer
     terms = {b["name"] for m, p, b in c.calls if p == "/glossaryTerms"}
     assert terms == set(gv.TERMS)
     edges = [b["edge"] for m, p, b in c.calls if p == "/lineage"]
-    assert sum(e["toEntity"]["type"] == "dashboard" for e in edges) == len(gv.SERVING_VIEWS)   # vistas → dashboard
+    assert sum(e["toEntity"]["type"] == "dashboard" for e in edges) == len(gv.SERVING_VIEWS) + 1   # vistas e previsões → dashboard
+    ml = [b for m, p, b in c.calls if p == "/tables" and b["name"] == gv.ML_TABLE]
+    assert len(ml) == 1 and ml[0]["databaseSchema"].endswith(".ml")                         # o ML no catálogo (passo 8)
+    from_gold = [e for e in edges if e["toEntity"]["id"] == "id-tables" and "pipeline" in e.get("lineageDetails", {})]
+    assert len(from_gold) >= len(gv.ML_SOURCES)                                              # gold → previsões
+    assert gv.ML_PIPELINE in {b["name"] for m, p, b in c.calls if p == "/pipelines"}
     assert {b["name"] for m, p, b in c.calls if p == "/charts"} == set(gv.CHARTS)

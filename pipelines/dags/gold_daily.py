@@ -9,7 +9,8 @@ o gold de D−1 para o estado inicial dos sinais que só se escrevem ao mudar, e
 A lógica está toda em `gold.run.run_day`, que é idempotente: repetir um dia é seguro.
 
 Depois do gold: o catálogo no OpenMetadata (M1), a release (tag + manifest + `LATEST_STABLE`, ADR-019 D7/D9) e, numa
-tarefa à parte (`serve`), a cópia das releases para o Postgres do BI (ADR-022, S1).
+tarefa à parte (`serve`), a cópia das releases para o Postgres do BI (ADR-022, S1). E (`ml_predictions`) as previsões do
+ML do dia, do Postgres para o lakeFS (ADR-027 passo 8).
 """
 from datetime import datetime, timedelta, timezone
 
@@ -92,4 +93,20 @@ with DAG(
         print(r)
         return {"loaded": r.loaded, "pointer": r.pointer, "rows": r.rows, "quality": quality}
 
-    silver_to_gold() >> serve()
+    @task(executor_config=PROJECT_IMAGE, trigger_rule="all_done")
+    def ml_predictions(logical_date=None) -> dict:
+        """As previsões do ML do dia que fechou, do Postgres (onde a ml_hourly as escreve de hora a hora) para o lakeFS:
+        `ml/predictions/dt=D/data.parquet`, num commit por dia (ADR-027 passo 8, I4). Sem previsões, nada a fazer."""
+        import os
+
+        from ml import live
+        from silver.lake import Lake
+
+        dsn = os.environ.get("SERVING_DATABASE_URL")
+        if not dsn:
+            return {"skipped": "SERVING_DATABASE_URL não definido"}
+        day = (logical_date - timedelta(days=1)).date()
+        rows = live.Predictions(dsn).day(day)
+        return {"day": day.isoformat(), "rows": len(rows), "path": live.publish_day(Lake.from_env(), day, rows)}
+
+    silver_to_gold() >> [serve(), ml_predictions()]

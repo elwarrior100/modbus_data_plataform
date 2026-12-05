@@ -2742,6 +2742,7 @@ dependencies = [
     { name = "psycopg", extra = ["binary"] },
     { name = "pyarrow" },
     { name = "pyyaml" },
+    { name = "scikit-learn" },
 ]
 
 [package.dev-dependencies]
@@ -2753,7 +2754,6 @@ dev = [
 ml = [
     { name = "boto3" },
     { name = "mlflow" },
-    { name = "scikit-learn" },
 ]
 
 [package.metadata]
@@ -2763,6 +2763,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.8" },
     { name = "pyarrow", specifier = ">=24.0.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "scikit-learn", specifier = "==1.9.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -2774,7 +2775,6 @@ dev = [
 ml = [
     { name = "boto3", specifier = ">=1.44.18" },
     { name = "mlflow", specifier = "==3.18.0" },
-    { name = "scikit-learn", specifier = ">=1.9" },
 ]
 
 [[package]]
