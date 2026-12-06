@@ -394,6 +394,15 @@ não documentados.
 
 ---
 
+### Fase 10 — Interface própria (pedido do Stéphane, 2026-12-05)  ⬜ depois da Fase 9
+Uma UI própria e bonita para o produto, em vez de o utilizador final ver o Grafana (e o Superset): o estado ao vivo
+dos ativos, os KPIs do gold, as previsões do ML (risco de avaria, temperatura) e a qualidade dos dados. A decidir num
+ADR antes de começar: stack, onde corre (memória da Oracle apertada), acesso pelo Tailscale, de onde lê (o `serving` e
+o `live` do Postgres, sem tocar no lake).
+**DoD:** a definir no ADR.
+
+---
+
 ## 9. Orçamento de recursos (alvo: Oracle Always Free, 2 OCPU / 12 GB)
 
 Desde 2026 o Ampere A1 gratuito da Oracle baixou de 4 OCPU / 24 GB para **2 OCPU / 12 GB / 200 GB de disco no total
