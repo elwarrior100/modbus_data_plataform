@@ -41,6 +41,17 @@ perder o disco é perder a história do lake.
     metadados e as APIs da OCI; Pod Security `baseline` em todos os namespaces.
 
 ## O que ainda falta
-- Um ensaio completo de restauro do lake (base do lakeFS + objetos) num cluster de teste.
-- O cluster local não tem backups (é o ambiente de desenvolvimento).
-- Um só nó: se a VM se perder, a recuperação é a partir dos backups (RTO de horas, não de minutos).
+- ~~Um ensaio completo de restauro do lake num cluster de teste~~ — feito: todos os dias na Oracle
+  (`ops/lake-restore-drill`, MD5 de cada objeto do `main`) e, de raiz, no ensaio de reconstrução de 08-12 (ADR-028).
+- ~~O cluster local não tem backups~~ — tem, a pedido: `scripts/local-backup.sh` (bases e buckets para uma pasta do Mac)
+  e `restore-databases.sh` / `restore-buckets.sh` para os repor (ADR-028).
+- Um só nó: se a VM se perder, a recuperação é a partir dos backups — **medida a 08-12: 1 h 37 min a frio** (ADR-028;
+  o DoD da Fase 9 é ≤ 2 h).
+
+## Versionamento do SeaweedFS: substituído (decisão do Stéphane, 08-12)
+O plano previa ligar o versionamento dos buckets do SeaweedFS (proteger os objetos do lake de uma remoção ou
+sobrescrita acidental). Não se faz: a proteção que importa já existe e é melhor — a cópia noturna **imutável** fora da
+VM (`platform-lake-backup`, a VM não pode apagar nem sobrescrever; em pacotes desde o ADR-016), ensaiada todos os dias
+e usada de raiz no ensaio de 08-12. As versões do SeaweedFS ficariam no MESMO disco (perdiam-se com a VM), gastariam
+os 200 GB grátis e manteriam no disco o que a GC do lakeFS apaga. Fica sem cobertura só um erro dentro da VM entre
+duas cópias noturnas (até ~24 h de objetos novos).
