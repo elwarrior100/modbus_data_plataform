@@ -1,6 +1,6 @@
 # ADR-028: O ensaio de reconstrução (DoD da Fase 9)
 
-**Estado:** proposto (2026-12-05), à espera da escolha do Stéphane.
+**Estado:** aceite a opção C (Stéphane, 08-12); **ensaio feito a 08-12** (secção 8). O DoD dos 30 min fica por provar numa rede normal.
 **Liga a:** PLAN Fase 9 (DoD), runbook da plataforma ("The VM is lost entirely"), ADR-013 (backups), ADR-016 (cópia
 do lake), ADR-017 (corta-custos), memória do projeto (custo zero; nunca aumentar a VM).
 
@@ -84,3 +84,36 @@ salvar o MLflow; depois a opção escolhida.
 1. A opção (B, C ou D).
 2. Para C: autorizar uma chave só de leitura ao bucket da cópia do lake e dos dumps, guardada no cofre.
 3. Para D: uma janela (por exemplo um domingo de manhã, fora da janela do OpenMetadata e do gold das 02:40).
+
+## 8. O ensaio (08-12, opção C)
+Preparação (sem tocar na produção): bloqueante 3 resolvido — `terraform/oracle/restore-drill.tf` dá ao grupo
+`eso-readers` leitura SÓ dos buckets `platform-backups` e `platform-lake-backup` enquanto `restore_drill_enabled=true`
+(aplicado com `-target`, os `tesouro*.tf` intocados; retirado no fim e confirmado que a chave deixou de ler);
+`scripts/restore-from-oracle.sh` (o dump `_COMPLETE` mais recente, ≤ 24 h, e o 1.º catálogo do lake posterior, com os
+pacotes desembrulhados: 349 MiB + 56 603 objetos, exatamente os do catálogo), `scripts/local-backup.sh` e
+`scripts/restore-buckets.sh` (+ `s3-folder.py`). Antes de destruir: backup completo do cluster local (8 bases, 4
+buckets; o `lake` local tinha **3 objetos ilegíveis** de uma paragem antiga sem `vm-stop.sh`, que ficaram de fora).
+
+| Passo (hora UTC) | Tempo |
+|---|---|
+| `vm-stop.sh` + `limactl delete` (13:56) | — |
+| VM nova + k3s (`v1.36.5+k3s1`: a versão fixada funcionou) | 2,5 min |
+| Argo CD + `root` (14:03) | 5 min |
+| **imagens a frio** (rede móvel lenta: 0,3–0,6 MB/s, *timeouts* ao `auth.docker.io`) + segredos | **≈ 80 min** |
+| papéis (`bootstrap-*`, `install-*`) | 3 min |
+| `restore-mode on` + bases da Oracle (airflow, ingest, lakefs, serving) | 51 s |
+| lake da Oracle (56 603 objetos) | 2 min 20 s |
+| verificação (15:33): `main` com 3 801 objetos, 17 releases, `LATEST_STABLE`, gold e silver legíveis, `trace` até ao bronze | ✅ |
+| reposição do backup local (8 bases + 4 buckets) | 4 min |
+| históricos do ML de volta com os MESMOS commits dos 44 runs do MLflow (v3 `bc80db0d`, holdouts `0686a3cd` / `3dd942b1`) | ✅ |
+
+**Total: 1 h 37 min até aos dados da produção verificados, dos quais ~80 min à espera de imagens.** Sem a rede lenta,
+o resto soma ~15 min: os 30 min são plausíveis com imagens em cache ou rede fixa, por medir.
+**Achados (por corrigir):**
+1. **O Argo CD desiste.** As apps `secret-store`, `secrets` e `ingest` falharam enquanto o webhook do External Secrets
+   esperava pela imagem, esgotaram as tentativas e não voltaram a tentar: foi preciso forçar o sync à mão (passo não
+   documentado). Correção: `syncPolicy.retry` com mais tentativas e recuo maior nessas apps.
+2. **As imagens dominam.** ~10 GB de imagens de 4 registos; um `ImagePullBackOff` espera até 5 min mesmo com a rede de
+   volta (apaguei os pods presos). Correção a decidir: pré-carregar as imagens (arquivo local ou um registo próprio).
+3. **Um pod preso a terminar** (`postgres-0`, depois de apagado em `ImagePullBackOff`) só saiu com `--force`.
+4. O bucket `lake` local guarda os 56 mil objetos da cópia da Oracle, órfãos (não referenciados pelo lakeFS local).
