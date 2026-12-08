@@ -1,6 +1,6 @@
 # ADR-028: O ensaio de reconstrução (DoD da Fase 9)
 
-**Estado:** aceite a opção C (Stéphane, 08-12); **ensaio feito a 08-12** (secção 8). O DoD dos 30 min fica por provar numa rede normal.
+**Estado:** aceite a opção C (Stéphane, 08-12); **ensaio feito a 08-12** (secção 8); DoD revisto (secção 9).
 **Liga a:** PLAN Fase 9 (DoD), runbook da plataforma ("The VM is lost entirely"), ADR-013 (backups), ADR-016 (cópia
 do lake), ADR-017 (corta-custos), memória do projeto (custo zero; nunca aumentar a VM).
 
@@ -117,3 +117,12 @@ o resto soma ~15 min: os 30 min são plausíveis com imagens em cache ou rede fi
    volta (apaguei os pods presos). Correção a decidir: pré-carregar as imagens (arquivo local ou um registo próprio).
 3. **Um pod preso a terminar** (`postgres-0`, depois de apagado em `ImagePullBackOff`) só saiu com `--force`.
 4. O bucket `lake` local guarda os 56 mil objetos da cópia da Oracle, órfãos (não referenciados pelo lakeFS local).
+
+## 9. Decisão do Stéphane depois do ensaio (08-12)
+- **Sem cache de imagens** (arquivo local ou registo próprio): o custo não compensa para uma reconstrução rara.
+- **Sem segundo ensaio** para medir os 30 min numa rede fixa.
+- **O DoD da Fase 9 passa a "reconstruir tudo a partir do repo em ≤ 2 h, a frio"** (as imagens vêm da internet), sem
+  passos manuais não documentados. O ensaio de 08-12 fez 1 h 37 min numa rede lenta.
+- O passo manual que o ensaio encontrou fica resolvido: todas as Applications (e o modelo do ApplicationSet e as
+  duas `root`) têm `syncPolicy.retry` com 15 tentativas e recuo de 30 s a 10 min (~2 h no total) — numa VM nova o
+  Argo CD já não desiste enquanto as imagens e o webhook do External Secrets não chegam (validado no servidor local).

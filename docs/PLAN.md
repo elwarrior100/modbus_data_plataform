@@ -384,13 +384,13 @@ não estimada.
 ausência de leakage nas features point-in-time; as previsões aparecem no dashboard; um
 retrain a partir da tag registada reproduz as métricas.
 
-### Fase 9 — Hardening e produto final  ⬜ por fazer: o ensaio de reconstrução (o DoD), backups do SeaweedFS e GC do lakeFS, README com demo
+### Fase 9 — Hardening e produto final  🟡 ensaio de reconstrução feito a 08-12 (ADR-028: 1 h 37 min a frio, dados da Oracle restaurados e verificados; o passo manual que apareceu — o Argo a desistir — corrigido com `retry`); falta: versionamento do SeaweedFS, README com demo
 Prometheus/Loki, alerting, ~~CI~~ (feito: testes, Trivy, SBOM, imagens no GHCR), ~~Argo CD~~ (feito), ~~secrets~~ (feito:
 OCI Vault + External Secrets Operator, ADR-011), backups (feito em parte: dump diário do Postgres para Object Storage e
 backup semanal do disco, ADR-013; falta o versionamento do SeaweedFS e a garbage collection do lakeFS),
 README com arquitetura e demo, bootstrap de raiz. Broker (decisão D9) se o gatilho se verificar.
-**DoD:** destruir a VM e reconstruir tudo a partir do repo em <30 min, sem passos manuais
-não documentados.
+**DoD:** destruir a VM e reconstruir tudo a partir do repo em ≤ 2 h a frio (era < 30 min; revisto a 08-12 depois do
+ensaio, ADR-028 §9), sem passos manuais não documentados.
 
 ---
 
