@@ -64,6 +64,22 @@ a silver com G2, o gold e a `ml_hourly` dependem de horários e verificam-se dep
 **Plano revisto:** primeiro corrigir o runbook e pôr em scripts os pontos 1–3 (servem a qualquer opção), fixar o k3s e
 salvar o MLflow; depois a opção escolhida.
 
+## 6b. Bloqueantes 1 e 2 resolvidos e provados (08-12, plataforma, por commitar)
+- `scripts/restore-mode.sh on|off|status`: pausa o auto-sync do Argo CD (o `root`, o MODELO dos ApplicationSets — o
+  1.º ensaio mostrou que o `projects` repunha o auto-sync das apps `ingest` e `ot` e o writer voltava a 1 réplica — e
+  cada app) e põe a 0 o writer, o coletor, o scheduler e o DAG processor do Airflow, o lakeFS, o Superset e o
+  OpenMetadata; `off` liga o `root` e o git repõe tudo.
+- `scripts/restore-databases.sh <pasta> [bases]`: papéis do `globals.sql` sem o `postgres` e sem recriar os que existem
+  (com `DO … IF NOT EXISTS`: os `pg_dumpall` recentes começam com `\restrict`, que proíbe `\gexec`), cada base com
+  `DROP DATABASE … WITH (FORCE)` e `pg_restore --create`, e os `bootstrap-postgres-*` no fim; recusa se o writer ou o
+  lakeFS estiverem ligados; `SKIP="superset openmetadata"` para a opção C.
+- Runbook (secções "VM is lost", "Restore the lake", "Restore a database") com a ordem nova; k3s fixado em
+  `v1.36.5+k3s1` no Lima (`env: INSTALL_K3S_VERSION`; só se prova ao criar uma VM nova).
+- **Ensaio de ida e volta no cluster local:** `restore-mode on` em 3 s (18 apps pausadas, 7 deployments a 0, e assim
+  ficaram); dump das 8 bases como o backup noturno; `restore-databases.sh` em 17 s; **665 tabelas, 2,27 M linhas, 0
+  diferenças** tabela a tabela; `restore-mode off` em 15 s e todas as apps `Synced Healthy`; o writer exportou um lote
+  logo a seguir e o lakeFS sem erros. Falta o bloqueante 3 (a credencial de leitura, só para a opção C).
+
 ## 7. O que falta decidir (Stéphane)
 1. A opção (B, C ou D).
 2. Para C: autorizar uma chave só de leitura ao bucket da cópia do lake e dos dumps, guardada no cofre.
