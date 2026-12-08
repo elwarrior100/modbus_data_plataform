@@ -363,7 +363,7 @@ Agregados de negócio, dimensões, KPIs, mecanismo de release (tag lakeFS + mani
 **DoD:** existem ≥3 releases; um rollback é executado e demonstrado em <1 min; a partir do
 manifest consegue-se reconstruir que commit de bronze originou uma release.
 
-### Fase 7 — BI + dashboard live  🟡 tudo implantado (Grafana live, dashboard de qualidade, Superset na Oracle); falta o DoD de negócio (o Stéphane responde sem SQL) e a latência medida na Oracle
+### Fase 7 — BI + dashboard live  🟡 tudo implantado (Grafana live, dashboard de qualidade, Superset na Oracle com HTTPS); DoD de negócio cumprido (08-12: consumo específico da bomba por turno, sem SQL — ADR-026 passo 10); latência medida na Oracle (08-12: dados p95 2,13 s, ecrã p95 3,13 s, < 5 s); falta só a semana de memória (ADR-026 passo 11)
 Sync gold→Postgres/Timescale a partir de `LATEST_STABLE`, Grafana operacional (latência
 ponta-a-ponta <5 s), Superset com camada semântica sobre gold, dashboard executivo de KPIs,
 dashboard de qualidade.
@@ -384,7 +384,7 @@ não estimada.
 ausência de leakage nas features point-in-time; as previsões aparecem no dashboard; um
 retrain a partir da tag registada reproduz as métricas.
 
-### Fase 9 — Hardening e produto final  🟡 ensaio de reconstrução feito a 08-12 (ADR-028: 1 h 37 min a frio, dados da Oracle restaurados e verificados; o passo manual que apareceu — o Argo a desistir — corrigido com `retry`); falta: README com demo (o versionamento do SeaweedFS foi substituído, ADR-013)
+### Fase 9 — Hardening e produto final  ✅ concluída (2026-12-08: reconstrução de raiz em 1 h 37 min a frio, ≤ 2 h — ADR-028; passo manual do ensaio corrigido com `retry` no Argo CD; versionamento do SeaweedFS substituído pela cópia imutável — ADR-013; README com arquitetura e demonstração)
 Prometheus/Loki, alerting, ~~CI~~ (feito: testes, Trivy, SBOM, imagens no GHCR), ~~Argo CD~~ (feito), ~~secrets~~ (feito:
 OCI Vault + External Secrets Operator, ADR-011), backups (feito em parte: dump diário do Postgres para Object Storage e
 backup semanal do disco, ADR-013; a garbage collection do lakeFS está ligada; o versionamento do SeaweedFS foi
@@ -400,7 +400,7 @@ Uma UI própria e bonita para o produto, em vez de o utilizador final ver o Graf
 dos ativos, os KPIs do gold, as previsões do ML (risco de avaria, temperatura) e a qualidade dos dados. A decidir num
 ADR antes de começar: stack, onde corre (memória da Oracle apertada), acesso pelo Tailscale, de onde lê (o `serving` e
 o `live` do Postgres, sem tocar no lake).
-**DoD:** a definir no ADR.
+**DoD:** a definir no ADR — proposta no ADR-029 (08-12, por decidir: stack, página inicial, estilo).
 
 ---
 
@@ -901,8 +901,11 @@ código e explica-o; ver CLAUDE.md.)*
      o trigger e a hypertable, e reinstala o que faltar. Testes do ingest: 41 passam, 4 deles novos. ✅ Na Oracle às
      21:35 UTC (projeto f94cf4b, plataforma 007b2e3): um buraco de 12 s na troca do collector (o último por esta razão),
      0 falhas no live e 0,13 s de atraso; as 19 aplicações Synced/Healthy.
-   - ⬜ **Ressalva 2:** testar a ligação do datasource de ponta a ponta na Oracle (abrir o dashboard "Modbus · Live").
+   - ✅ **Ressalva 2:** testar a ligação do datasource de ponta a ponta na Oracle (abrir o dashboard "Modbus · Live").
      Medir a latência na Oracle numa altura em que 20 spikes não contem: eles entram na silver e no gold do dia.
+     *Feito (08-12):* dashboards vistos pelo Stéphane; `tests/phase7/run.sh` na Oracle (agente-01), 20 spikes de 3 s na
+     pressão da bomba: dados mediana 1,98 s, p95 2,13 s, máx. 2,24 s; ecrã p95 3,13 s, máx. 3,24 s; DoD < 5 s cumprido.
+     Gravado em `quality.latency_runs`. Os spikes entram na silver e no gold de 08-12 (um G3 `warn` nesse dia não é avaria).
    - ⬜ **Ressalva 3:** o commit da correção das tags `gold-v*` fora do formato (está no disco, com testes). Só afeta
      o cluster local, que tem a `gold-v0.1.0` do spike.
    - 🟡 (25-11) **MOTOR-01 "sem dados" no gold (dias 22 e 23-11), apesar de as leituras estarem GOOD.** Havia duas causas.
@@ -943,8 +946,8 @@ código e explica-o; ver CLAUDE.md.)*
      pass, 93 warn, 3 fail; G3: 3 pass, 3 warn com o G3-06 PSI em 26–28-11); vista `gold.release_status` criada (um
      `serving.sync` à mão, o mesmo do `serve`). O 1.º lote em `live.g1_batches` entrou às 11:37 (`pass`, 8 790 linhas).
      Condição 1: o `EXPLAIN` do painel G1 só usa o índice da `g1_batches` (Bitmap Index Scan), nunca a `events`. Os
-     papéis `grafana_serving` e `grafana_live` leem todas as tabelas dos painéis. ⬜ Ver os dois dashboards no ecrã
-     (o Stéphane); ⬜ correr `tests/phase7/run.sh` na Oracle para a 1.ª linha de `quality.latency_runs`.
+     papéis `grafana_serving` e `grafana_live` leem todas as tabelas dos painéis. ✅ Ver os dois dashboards no ecrã
+     (o Stéphane, 08-12); ✅ `tests/phase7/run.sh` na Oracle: 1.ª linha de `quality.latency_runs` (08-12, p95 2,13 s).
    - 🔎 (29-11) O `LATEST_STABLE` continua na release de 25-11: as de 26, 27 e 28-11 saíram com G3 `warn` (G3-06, PSI
      0,26–0,60 no CHILLER-01 e no MOTOR-01), e o ponteiro só avança com `pass` (ADR-019 D9, como pretendido). Mas
      assim o BI fica dias atrás.

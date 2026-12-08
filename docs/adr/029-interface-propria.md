@@ -1,0 +1,75 @@
+# ADR-029: A interface própria (Fase 10)
+
+**Estado:** proposto (08-12), por decidir com o Stéphane (secção 7).
+**Liga a:** PLAN Fase 10; ADR-026 (Superset e dashboard executivo), ADR-023 (Grafana live e qualidade), ADR-027 (ML:
+`ml.predictions`, `ml.validation`), ADR-014 (Tailscale), PLAN §9 (orçamento de memória da Oracle).
+
+## 1. O que se pede
+O Stéphane (05-12): "uma UI toda bonita e não o Grafana". Quem usa o produto (operador, gestor) vê **uma** aplicação
+nossa, com o aspeto que escolhermos, em vez de três ferramentas de engenharia (Grafana, Superset, OpenMetadata). Mostra:
+1. **Ao vivo:** estado de cada ativo (a funcionar / parado / avaria), os sinais principais a mexer, alarmes ativos.
+2. **KPIs do gold:** disponibilidade, energia, consumo específico, COP, MTBF/MTTR, por dia e por turno.
+3. **ML:** risco de avaria nas próximas 6 h (T1), temperatura prevista vs. medida (T2), e o quanto o modelo acertou.
+4. **Confiança nos dados:** cobertura, último lote do G1, última release do gold e os gates (pass / warn / fail).
+
+O Grafana, o Superset e o OpenMetadata **ficam** como ferramentas de engenharia e de análise ad hoc; a UI não os
+substitui por dentro, substitui-os **para o utilizador final**.
+
+## 2. Restrições
+- **Custo zero** e **memória**: a Oracle está a ~60 % (6,4 GiB, `kubectl top node`, 08-12, com o Superset). A UI tem um
+  orçamento de **≤ 256 MiB** (pedido 128 MiB) e não pode precisar de uma base nova nem de um serviço pago.
+- **Só lê** do Postgres `serving` (schemas `gold`, `ml`, `quality`) e `live`, com um papel só de leitura novo
+  (`ui_reader`), como o `grafana_live` e o `superset_reader`. **Nunca** lê do lake nem escreve.
+- **Acesso** só pela tailnet (`svc:ui`, HTTPS como os outros, ADR-014); sem login próprio na 1.ª versão (quem está na
+  tailnet já é de confiança). Se um dia sair da tailnet, o login passa a ser uma decisão nova.
+- **Ao vivo < 5 s** como o Grafana (DoD da Fase 7).
+- Imagem nossa, fixada por digest, construída na CI como as outras (`images.yml`), sem CVE críticas.
+
+## 3. Opções de stack
+
+| | Como é | Memória | Bonita? | Ao vivo | Custo de manter |
+|---|---|---|---|---|---|
+| **A** | **API pequena em Python (FastAPI) + página web estática** (Svelte ou React, construída na CI, servida pela própria API); gráficos com ECharts | ~80–120 MiB | total liberdade de design | SSE (o servidor empurra) a partir de `LISTEN/NOTIFY` ou de uma consulta a cada 2 s | dois mundos (Python + JS), mas pequenos |
+| **B** | **Só Python, páginas geradas no servidor** (FastAPI + templates + htmx), gráficos ECharts | ~70–100 MiB | boa, menos fluida (cada atualização troca um pedaço de HTML) | htmx com SSE | um só mundo (Python), menos código |
+| **C** | **Streamlit / Dash** (Python, componentes prontos) | ~250–400 MiB (por sessão) | "cara de Streamlit"; pouco controlo do aspeto | refresh periódico (recarrega a página toda) | o mais rápido a começar, o mais difícil de tornar bonito |
+| **D** | **Next.js** (Node, tudo em JS) | ~150–250 MiB | total | SSE/WebSocket | um runtime novo (Node) a manter e a corrigir CVEs |
+| **E** | **Grafana com tema e kiosk** (não fazer UI) | 0 | limitada | já existe | nenhum — mas não é o que foi pedido |
+
+Leituras de dados (iguais em A–D): a API faz **consultas fixas** (nada de SQL vindo do browser) às vistas que já
+existem — `gold.kpi_asset_day/shift`, `ml.predictions`, `ml.validation`, `quality.*`, `live.*` — e devolve JSON. As
+fórmulas dos rácios repetem as do ADR-026 §1.1 (soma do numerador ÷ soma do denominador), testadas contra o Superset.
+
+## 4. Recomendação
+**A, com Svelte** (ou React, se o Stéphane preferir aprender o mais usado no mercado):
+- dá a liberdade de design que é o motivo da fase, cabe folgado na memória, e a API em Python reutiliza o que já se
+  sabe (`psycopg`, os testes com `pytest`);
+- a página é ficheiros estáticos: não há servidor Node em produção (ao contrário de D);
+- o "ao vivo" usa **SSE** (um pedido HTTP que fica aberto e recebe eventos): mais simples do que WebSocket, passa no
+  Traefik e no Tailscale sem configuração; começa com uma consulta a cada 2 s à `live` (já indexada) e só passa a
+  `LISTEN/NOTIFY` se a medição o pedir;
+- **B** é a alternativa se a prioridade for menos código e um só idioma; perde-se fluidez, não dados.
+
+## 5. Como fica (proposta)
+- Repositório do projeto: `ui/api/` (FastAPI, consultas, testes) e `ui/web/` (Svelte + ECharts, 4 páginas: Ao vivo,
+  KPIs, ML, Dados). Imagem `ui` multi-stage (constrói a web, copia para a imagem da API).
+- Plataforma: `platform/k8s/ui` (Deployment 1 réplica, `requests 64Mi/limits 256Mi`, sem privilégios, só leitura do
+  disco), Service, Ingress `ui.localhost` / `ui.taila669aa.ts.net`, ExternalSecret `ui-db` (cofre, papel `ui_reader`),
+  app na lista partilhada do Argo CD; `svc:ui` no `tailscale-services.sh`.
+- Bootstrap: `bootstrap-postgres-serving.sh` cria o `ui_reader` com `SELECT` só nos schemas acima.
+
+## 6. Plano e Definition of Done
+1. ADR aceite (stack e desenho escolhidos pelo Stéphane, com um esboço das 4 páginas antes de código).
+2. API com as consultas e testes (os números da página KPIs batem com o Superset para o mesmo período, 0 diferenças).
+3. Página "Ao vivo" com SSE; medir a latência com `tests/phase7/latency.py` apontado à UI (**< 5 s**, p95).
+4. Páginas KPIs, ML e Dados.
+5. Imagem na CI (digest, Trivy), manifests, local primeiro; depois a Oracle (promoção), memória medida antes/depois.
+
+**DoD:** o Stéphane responde, só na UI, a (a) "que ativo está pior agora e porquê", (b) "consumo específico da bomba
+por turno na última semana" (igual ao Superset), (c) "o modelo avisou antes da última avaria?"; latência ao vivo
+p95 < 5 s medida; a UI usa ≤ 256 MiB na Oracle e `node_mem_ws_pct` continua < 90 %; funciona no telemóvel.
+
+## 7. Perguntas ao Stéphane
+1. Stack: **A (recomendada)**, B, C, D ou E?
+2. Se A: **Svelte** (mais simples, menos código) ou **React** (mais usado no mercado)?
+3. Para quem é a página inicial: **operador** (ao vivo primeiro) ou **gestor** (KPIs primeiro)?
+4. Estilo: escuro (como o Grafana/Superset hoje) ou claro? Alguma referência visual de que gostes?

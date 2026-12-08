@@ -143,7 +143,13 @@ Job é um hook `PostSync` com `BeforeHookCreation`; objetos apagados do git não
    `superset.100.108.9.15.sslip.io` e `superset.taila669aa.ts.net`, `svc:superset` no `tailscale-services.sh`. Com o
    dashboard vão as previsões do ML (ADR-027 passo 8). Memória antes: 53 % (`kubectl top`, 17:40 de sábado). **Falta ao
    Stéphane:** definir o serviço `svc:superset` na consola do Tailscale (porta tcp:443, tag:platform), como os outros.
+   ✅ *Feito (08-12):* `svc:superset` definido, `https://superset.taila669aa.ts.net` com certificado válido. Encontrado e
+   corrigido: o layout exportado apontava para os gráficos pelo id local (51–60), inexistente noutro Superset (caixas
+   vazias e os gráficos numa linha extra); agora cada caixa leva o uuid do gráfico (plataforma `792adfe`, Oracle).
 10. **DoD 2:** o Stéphane responde ao "consumo específico da bomba por turno" com cliques, sem SQL.
+   ✅ *Cumprido (08-12, Superset da Oracle):* tabela sobre "KPIs por ativo e turno", dimensão `shift`, métrica
+   "Consumo específico (kWh/m³)", sem SQL. PUMP-01, 22-11 a 05-12: A 0,115, **B 0,116**, C 0,115 kWh/m³ (iguais,
+   como esperado: o simulador não distingue turnos).
 11. **Semana P1** com um domingo: fecha se `node_mem_ws_pct` < 90 % e swap < 1 GiB; senão, Superset a pedido (P3).
     Fecha a Fase 7.
 
