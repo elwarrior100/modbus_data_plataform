@@ -129,3 +129,28 @@ def test_gate_results_sync_on_the_real_lakefs(scratch):
     finally:
         with psycopg.connect(os.environ["SERVING_TEST_DSN"], autocommit=True) as db:
             db.execute(f"DROP SCHEMA IF EXISTS {r.s} CASCADE")
+
+
+def test_silver_only_leaves_with_a_retention_proof(scratch):
+    lake, repo = scratch
+    run_hour(lake, NORMAL)                                             # silver válida no main
+    path = "silver/dt=2026-11-03/hour=09/data.parquet"
+    repo.branch("apagar").create(source_reference="main")
+    repo.branch("apagar").object(path).delete()
+    repo.branch("apagar").commit("apagar silver sem prova")
+    assert "prova de retenção" in refused(lambda: repo.branch("apagar").merge_into(repo.branch("main"), message="m"))
+    proof = '{"kind": "retention", "day": "2026-11-03", "released_day": true, "released_next_day": true}'
+    repo.branch("apagar").object("_gates/retention/silver/dt=2026-11-03.json").upload(data=proof, mode="w")
+    repo.branch("apagar").commit("a prova da retenção")
+    repo.branch("apagar").merge_into(repo.branch("main"), message="retenção")
+    assert not lake.list("main", "silver/dt=2026-11-03/")
+
+
+def test_a_refused_hour_run_again_keeps_an_autopsy_branch_on_the_real_lakefs(scratch):
+    lake, repo = scratch
+    for _ in range(2):
+        with pytest.raises(GateFailed):
+            run_hour(lake, GAP)
+    names = [b.id for b in repo.branches()]
+    assert "silver-2026-11-02-10" in names                             # o da 2.ª corrida, base atual
+    assert any(n.startswith("autopsy-silver-2026-11-02-10-") for n in names)   # o nome é aceite pelo lakeFS real

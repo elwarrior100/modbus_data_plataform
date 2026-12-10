@@ -2,6 +2,8 @@
 
 **Estado:** proposto, código por rever (2026-11-21) · **Liga a:** ADR-007 (silver), ADR-008 (gates)
 
+**Atualização (09-12):** implementado; o código está no `main` e corre na Oracle (ver docs/diario.md, item da silver de 22-11).
+
 ## Contexto
 A regra G2-02 (unicidade) avisava quando havia `(ativo, tag, instante)` repetido com valores diferentes. Deu aviso em
 **todas** as horas: 196 a 287 "conflitos" por hora (~0,5% das linhas), sempre em sinais rápidos (vibração, potência,

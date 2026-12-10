@@ -1,6 +1,7 @@
 # ADR-008: Gates G2/G3 e imposição por hook do lakeFS
 
-Estado: aceite (2026-11-10). Contrato: `docs/gates-contract.md`.
+**Estado:** aceite (2026-11-10) e em produção. Contrato: `docs/gates-contract.md`. Os limites do lakeFS open source
+(secção final) continuam; as opções para os fechar estão no ADR-030.
 
 ## Contexto
 O plano pede que um gate que falha **impeça o merge** e que isso seja garantido pelo lakeFS, não por

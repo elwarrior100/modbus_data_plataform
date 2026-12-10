@@ -5,7 +5,8 @@ marcado `gates_installer=true` (a exceção que o hook `protect_actions` admite)
 e entra no `main` por merge: o `main` tem proteção de branch (não aceita commits diretos, só merges).
 Idempotente: se já estiver igual, não faz commit nem merge.
 
-    cd pipelines && uv run python ../quality/install_hooks.py            # LAKEFS_* no ambiente; repositório industrial-lake
+    cd pipelines && uv run python ../quality/install_hooks.py            # LAKEFS_* no ambiente; repositório LAKEFS_REPOSITORY
+                                                                         # (omissão industrial-lake; ADR-021: a rotação passa o novo)
 """
 import os
 import sys
@@ -33,7 +34,8 @@ ACTIONS = {
 # ficheiro, com o G3 e o ponteiro a seguir ao G2, por ordem.
 GOLD_ACTIONS = {
     "g2": ("g2", PRE_MERGE_MAIN, [("g2_attestation", "g2_pre_merge.lua"), ("g3_attestation", "g3_pre_merge.lua"),
-                                  ("release_pointer", "release_pointer_pre_merge.lua")]),
+                                  ("release_pointer", "release_pointer_pre_merge.lua"),
+                                  ("ml_models", "ml_pre_merge.lua")]),
     "release_create": ("release_create", "pre-create-tag:", [("release_needs_proof", "release_pre_create_tag.lua")]),
     "release_delete": ("release_delete", "pre-delete-tag:", [("release_immutable", "release_pre_delete_tag.lua")]),
 }

@@ -18,9 +18,9 @@ para o negócio é uma *release* do gold com tag e manifest, com rollback em men
 | 4 | Silver de hora a hora no Airflow (idempotente, backfill = incremental) | ✅ |
 | 5 | Gate G2, hooks do lakeFS, OpenMetadata (catálogo, linhagem OPC UA → dashboard, glossário) | ✅ |
 | 6 | Gold, gate G3, releases com tag + manifest + `LATEST_STABLE` (rollback em 0,33 s) | ✅ |
-| 7 | Grafana *live* (< 2 s ponta a ponta), dashboard de qualidade, Superset executivo | 🟡 falta a prova de negócio |
+| 7 | Grafana *live* (p95 2,1 s na Oracle), dashboard de qualidade, Superset executivo (respondido sem SQL) | 🟡 falta a semana de memória (até 12-12) |
 | 8 | ML de séries temporais: T1 avaria em 6 h, T2 temperatura, T4 desgaste (batem o baseline); validação ao vivo | 🟡 ~1 mês a correr |
-| 9 | Hardening: backups, ensaios de restauro, reconstrução de raiz em 1 h 37 min (≤ 2 h), este README | ✅ |
+| 9 | Hardening: backups, ensaios de restauro, reconstrução de raiz em 1 h 37 min (≤ 2 h, ensaiada no cluster local), este README | ✅ software e dados; ⬜ VM da Oracle nova não ensaiada (sairia do grátis), sem Loki |
 | 10 | Interface própria (em vez do Grafana) | ⬜ |
 
 O plano completo, com o *Definition of Done* de cada fase, está em [docs/PLAN.md](docs/PLAN.md); cada escolha
@@ -137,7 +137,9 @@ A CI corre os quatro em cada push e, no `main`, constrói e analisa (Trivy) as i
 
 ## Onde ler mais
 
-- [docs/PLAN.md](docs/PLAN.md) — o plano, o estado de cada fase e o registo do que se fez.
+- [docs/PLAN.md](docs/PLAN.md) — o plano e o estado de cada fase.
+- [docs/diario.md](docs/diario.md) — o registo cronológico do que se fez (medições, incidentes).
+- [docs/adr/README.md](docs/adr/README.md) — o índice das decisões (ADRs) e o estado de cada uma.
 - [docs/adr/](docs/adr/) — as decisões: ingestão (006), silver (007), gates (008), gold e releases (019), dashboard
   (026), ML (027), ensaio de reconstrução (028), entre outras.
 - [docs/GUIA.md](docs/GUIA.md) e os guias por fase — explicações com imagens (`docs/img-*.svg`).

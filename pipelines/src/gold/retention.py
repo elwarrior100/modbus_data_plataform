@@ -6,8 +6,9 @@ D+1 lê a hora 23 de D, por isso D só deixa de fazer falta quando D+1 também e
 por mais antigo que seja: perder a silver de um dia sem gold seria perder esse dia de vez.
 
 Como o bronze (`silver.retention.expire_bronze`): sai do `main` num branch `retention-silver-<data>`, com commit e merge
-(o `main` está protegido). O hook do G2 só olha para silver acrescentada ou alterada, por isso uma remoção passa. As
-atestações dos gates (`_gates/`) ficam: são poucos KB e são a prova do que existiu. O espaço só volta na GC seguinte
+(o `main` está protegido). O hook do G2 só deixa sair um dia com a prova de retenção
+`_gates/retention/silver/dt=D.json` (escrita aqui: D e D+1 com release); sem ela recusa a remoção. As atestações dos
+gates (`_gates/`) ficam: são poucos KB e são a prova do que existiu. O espaço só volta na GC seguinte
 (o lakeFS apaga os ficheiros 15 dias depois). Primeiro dia elegível: ~2027-02-23 (o 1.º gold é de 2026-11-23).
 """
 import json
@@ -69,6 +70,10 @@ def expire_silver(lake, today: date, *, keep_days: int = KEEP_SILVER_DAYS, dry_r
         return report
     lake.ensure_branch(report.branch, into)
     lake.delete(report.branch, [p for d in report.expired for p in lake.list(report.branch, f"silver/dt={d}/")])
+    for d in report.expired:                       # a prova que o hook do G2 exige para deixar sair cada dia
+        lake.upload(report.branch, f"_gates/retention/silver/dt={d}.json", json.dumps(
+            {"kind": "retention", "day": d, "released_day": True, "released_next_day": True,
+             "keep_days": keep_days, "cutoff": cutoff.isoformat()}).encode())
     lake.commit(report.branch, f"retenção: silver anterior a {cutoff} ({len(report.expired)} dias, com release)",
                 {"retention": "silver", "keep_days": str(keep_days), "expired": ",".join(report.expired)})
     report.merged = lake.merge(report.branch, into, f"retenção: silver anterior a {cutoff}")

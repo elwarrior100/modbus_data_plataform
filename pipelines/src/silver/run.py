@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 
 from . import g2, gate_results, openmetadata
 from .catalog import load_catalog
+from .lake import MISSING, fresh_branch
 from .transform import VERSION, SilverError, transform
 
 
@@ -46,7 +47,10 @@ def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_bran
         return RunResult(f"{dt}T{hh}", skipped=True)
 
     branch, silver_path = f"silver-{dt}-{hh}", f"silver/dt={dt}/hour={hh}/data.parquet"
-    lake.ensure_branch(branch, target)
+    gate_path = f"_gates/g2/dt={dt}/hour={hh}.json"
+    # sempre um branch novo a partir do `target` de agora (I1): um silver-D-H de uma corrida anterior tem a base e os
+    # hooks antigos; se o G2 dele falhou, fica guardado como autopsy-silver-D-H-<carimbo>
+    fresh_branch(lake, branch, target, gate_path=gate_path)
     hook("branch")
     with tempfile.TemporaryDirectory() as tmp:
         local = []
@@ -63,7 +67,6 @@ def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_bran
         hook("upload")
         report = g2.evaluate(out, hour, catalog)                # o gate lê o ficheiro que acabámos de gerar
     attested = {silver_path: lake.checksum(branch, silver_path)}
-    gate_path = f"_gates/g2/dt={dt}/hour={hh}.json"
     bronze_commit = _keep_previous_bronze_commit(lake, target, gate_path, attested, bronze_commit)
     lake.upload(branch, gate_path, report.attestation(attested, bronze_commit))   # a prova que o hook do lakeFS confere
     hook("g2")
@@ -80,7 +83,8 @@ def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_bran
 
     if report.status == "fail":                                 # o hook do lakeFS recusaria de qualquer forma; aqui falha-se cedo e alto
         gate_results.publish(lake, branch, gate_path, merged=False, ref=branch)    # o dashboard de qualidade (ADR-023)
-        raise GateFailed(f"G2 falhou para {dt}T{hh}: {report.summary}. O branch {branch} fica por juntar para autópsia.")
+        raise GateFailed(f"G2 falhou para {dt}T{hh}: {report.summary}. O branch {branch} fica por juntar para autópsia "
+                         f"(a corrida seguinte guarda-o como autopsy-{branch}-<carimbo> e começa de um branch novo).")
     lake.merge(branch, target, f"silver: {dt} hora {hh}")
     hook("merge")
     gate_results.publish(lake, branch, gate_path, merged=True, ref=lake.resolve(target))  # melhor esforço (ADR-023)
@@ -98,7 +102,7 @@ def _keep_previous_bronze_commit(lake, target: str, gate_path: str, attested: di
     ao T1), fica o commit novo."""
     try:
         previous = json.loads(lake.read(target, gate_path))
-    except Exception:                     # ainda não há prova no destino (1.ª vez). Noutro erro, o pior é um commit a mais
+    except MISSING:                       # ainda não há prova no destino (1.ª vez); outro erro rebenta (M10)
         return bronze_commit
     if previous.get("files") == attested and previous.get("bronze_commit"):
         return previous["bronze_commit"]

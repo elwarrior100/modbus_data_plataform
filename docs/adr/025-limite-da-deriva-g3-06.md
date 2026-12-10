@@ -3,6 +3,8 @@
 **Estado:** aceite (2026-11-30): o Stéphane escolheu a **B**. No disco, por rever. Corrige o limite do G3-06 do ADR-019 (secção 8).
 **Liga a:** ADR-019 (G3, D9: o `LATEST_STABLE` só avança com G3 `pass`), `docs/gates-contract.md` secção 6.
 
+**Atualização (09-12):** implementado; o código está no `main` e corre na Oracle (ver docs/diario.md, 30-11).
+
 ## 1. O problema
 O `LATEST_STABLE` ficou parado na release de 25-11 durante quatro dias: os dias 26, 27, 28 e 29-11 saíram todos com G3
 `warn`, só por causa do G3-06 (deriva), em 9 a 14 dos 17 sinais analógicos por dia.

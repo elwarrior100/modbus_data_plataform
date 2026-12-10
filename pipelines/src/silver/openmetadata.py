@@ -104,11 +104,13 @@ def _link(fqn: str) -> str:
 
 def ensure_catalog(c: Client) -> None:
     """Cria (ou mantém) o catálogo, a linhagem e os casos de teste do G2. Idempotente: corre em cada hora."""
+    # o nome do repositório vem do ambiente (ADR-021: muda numa rotação anual); o serviço e a base no catálogo não mudam
+    repository = os.environ.get("LAKEFS_REPOSITORY", "industrial-lake")
     c.put("/services/databaseServices", {
         "name": SERVICE, "serviceType": "CustomDatabase",
-        "description": "lakeFS (repositório industrial-lake) sobre SeaweedFS: bronze e silver em parquet",
+        "description": f"lakeFS (repositório {repository}) sobre SeaweedFS: bronze e silver em parquet",
         "connection": {"config": {"type": "CustomDatabase", "sourcePythonClass": "not.used"}}})
-    c.put("/databases", {"name": DATABASE, "service": SERVICE, "description": "repositório lakeFS industrial-lake"})
+    c.put("/databases", {"name": DATABASE, "service": SERVICE, "description": f"repositório lakeFS {repository}"})
     for schema, desc in (("bronze", "amostras tal como chegaram (Write)"), ("silver", "leituras limpas, uma partição por hora")):
         c.put("/databaseSchemas", {"name": schema, "database": f"{SERVICE}.{DATABASE}", "description": desc})
     bronze = c.put("/tables", {"name": "events", "databaseSchema": f"{SERVICE}.{DATABASE}.bronze", "tableType": "Regular",

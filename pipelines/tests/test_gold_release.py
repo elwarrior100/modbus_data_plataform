@@ -154,3 +154,113 @@ def test_a_gold_v_tag_that_is_not_a_release_is_ignored(lake):
     assert released_days(lake) == {SATURDAY.isoformat()}
     with pytest.raises(rel.ReleaseError):
         rel.point(lake, "gold-v0.1.0")                             # nem se pode apontar para ela
+
+
+# --- I5: o rollback congela o ponteiro ---------------------------------------------------------------------------------
+
+def _pointer(lake):
+    return json.loads(lake.read("main", rel.POINTER))
+
+
+def test_a_rollback_freezes_the_pointer_until_someone_unfreezes_it(lake, caplog):
+    """I5: depois de um rollback, a release diária seguinte cria a release mas NÃO mexe no ponteiro (o rollback não se
+    desfaz sozinho), e diz porquê. Só `point --unfreeze` devolve o avanço automático."""
+    sat = rel.release_day(lake, SATURDAY, now=T1)
+    sun = rel.release_day(lake, SUNDAY, now=T2)
+    rel.rollback(lake)
+    assert rel.current(lake) == sat.tag and rel.frozen(lake) and _pointer(lake)["frozen"] is True
+    assert isinstance(_pointer(lake)["release"], str) and _pointer(lake)["release"].startswith("gold-v")   # o que o hook lê
+
+    again = rel.release_day(lake, SUNDAY, now=T3)                  # o gold_daily repete domingo: release já existe
+    assert not again.pointer_moved and again.pointer_frozen and rel.current(lake) == sat.tag
+    _reprocess(lake, SUNDAY)
+    with caplog.at_level("WARNING", logger="gold.release"):
+        patch = rel.release_day(lake, SUNDAY, now=T3)              # uma release nova (PATCH): criada, ponteiro parado
+    assert patch.created and not patch.pointer_moved and patch.pointer_frozen and rel.current(lake) == sat.tag
+    assert "congelado" in caplog.text and "--unfreeze" in caplog.text
+
+    rel.point(lake, sun.tag, reason="à mão")                       # um point manual mantém o congelamento
+    assert rel.current(lake) == sun.tag and rel.frozen(lake)
+    rel.unfreeze(lake)                                             # = python -m gold.release point --unfreeze
+    assert rel.current(lake) == sun.tag and not rel.frozen(lake) and "frozen" not in _pointer(lake)
+    after = rel.release_day(lake, SUNDAY, now=T3)                  # e o avanço automático volta
+    assert after.tag == patch.tag and after.pointer_moved and not after.pointer_frozen and rel.current(lake) == patch.tag
+
+
+def test_an_old_pointer_without_the_field_is_not_frozen(lake):
+    sat = rel.release_day(lake, SATURDAY, now=T1)
+    lake.branches["main"]["committed"][rel.POINTER] = json.dumps({"release": sat.tag}).encode()   # formato antigo
+    assert not rel.frozen(lake) and rel.current(lake) == sat.tag
+    assert rel.release_day(lake, SUNDAY, now=T2).pointer_moved
+
+
+# --- I6 / M6: release atómica e idempotente ---------------------------------------------------------------------------
+
+def test_a_failed_tag_is_retried_with_the_same_manifest_not_a_new_release(lake):
+    """I6: o merge do manifest correu e a tag falhou (o retry do Airflow repete a release). A repetição encontra o
+    manifest sem tag do mesmo dia e do mesmo gold e cria a tag com ESSE nome: nenhum manifest órfão, uma só release."""
+    check, calls = lake.tag_hook, []
+
+    def flaky(name, commit):
+        calls.append(name)
+        if len(calls) == 1:
+            raise RuntimeError("lakeFS 503 a criar a tag")
+        check(name, commit)
+    lake.tag_hook = flaky
+    with pytest.raises(RuntimeError):
+        rel.release_day(lake, SUNDAY, now=T2)
+    assert rel.releases(lake) == [] and lake.list("main", "_releases/gold-v")      # o manifest ficou sem tag
+    retry = rel.release_day(lake, SUNDAY, now=T3)                                  # outro carimbo, de propósito
+    assert retry.created and retry.tag == calls[0] == "gold-v1.0.0_202611030240"
+    assert [t for t, _ in rel.releases(lake)] == [retry.tag]
+    assert lake.list("main", "_releases/gold-v") == [rel.manifest_path(retry.tag)]  # nenhum manifest órfão
+    assert retry.pointer_moved and rel.current(lake) == retry.tag
+    assert rel.read_manifest(lake, retry.tag)["release"] == retry.tag
+
+
+def test_an_untagged_manifest_of_another_gold_is_not_reused(lake):
+    rel.release_day(lake, SUNDAY, now=T2)
+    lake.tag_refs.clear()                                         # como se a tag de T2 nunca tivesse sido criada
+    _reprocess(lake, SUNDAY)                                      # e o gold de domingo mudou entretanto
+    r = rel.release_day(lake, SUNDAY, now=T3)
+    assert r.created and r.tag == "gold-v1.0.0_202611040240"      # outro gold: outra release
+
+
+def test_the_tag_goes_on_the_commit_the_merge_created_not_on_a_later_main(lake):
+    """M6: entre o merge do manifest e a tag, outro processo junta outra coisa ao main. A tag fica no commit do merge
+    (o que o lakeFS devolve), e não no main de depois."""
+    merged = {}
+
+    def merge_commit(branch, into, message):
+        lake.merge(branch, into, message)
+        commit = lake.resolve(into)
+        if branch.startswith("release-"):
+            merged["commit"] = commit
+            lake.branches[into]["committed"]["outra/coisa.txt"] = b"o writer juntou um lote"   # o main avança logo
+        return commit
+    lake.merge_commit = merge_commit
+    r = rel.release_day(lake, SUNDAY, now=T2)
+    assert r.commit == merged["commit"] == dict(lake.tags())[r.tag] != lake.resolve("main")
+    assert "outra/coisa.txt" not in lake.snapshots[r.commit]
+
+
+def test_when_the_pointer_cannot_be_compared_it_does_not_move(lake):
+    """_newer_pointer: em erro (aqui, uma release que não existe) a resposta é "não mexer", nunca "pode avançar"."""
+    sat = rel.release_day(lake, SATURDAY, now=T1)
+    assert rel.current(lake) == sat.tag
+    assert rel._newer_pointer(lake, "main", "gold-v1.0.0_209901010000") is True
+
+
+def test_current_is_none_only_when_the_pointer_does_not_exist():
+    """M10: o 404 decide-se pela exceção (NotFoundException), não pelo texto; outro erro do lakeFS rebenta."""
+    from lakefs.exceptions import NotFoundException, ServerException
+
+    class Raising:
+        def __init__(self, error):
+            self.error = error
+
+        def read(self, ref, path):
+            raise self.error
+    assert rel.current(Raising(NotFoundException(404, "Not Found"))) is None
+    with pytest.raises(ServerException):
+        rel.current(Raising(ServerException(500, "not found in cache, 404 upstream")))   # o texto já não engana

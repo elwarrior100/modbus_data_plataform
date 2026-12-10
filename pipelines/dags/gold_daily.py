@@ -8,9 +8,14 @@ já lá está com folga. Não coincide com nada pesado: a silver às :25, a cóp
 o gold de D−1 para o estado inicial dos sinais que só se escrevem ao mudar, e para os turnos que atravessam a meia-noite).
 A lógica está toda em `gold.run.run_day`, que é idempotente: repetir um dia é seguro.
 
-Depois do gold: o catálogo no OpenMetadata (M1), a release (tag + manifest + `LATEST_STABLE`, ADR-019 D7/D9) e, numa
-tarefa à parte (`serve`), a cópia das releases para o Postgres do BI (ADR-022, S1). E (`ml_predictions`) as previsões do
-ML do dia, do Postgres para o lakeFS (ADR-027 passo 8).
+Depois do gold: o catálogo no OpenMetadata (M1); numa tarefa à parte (`release`), a release (tag + manifest +
+`LATEST_STABLE`, ADR-019 D7/D9); e, noutra (`serve`), a cópia das releases para o Postgres do BI (ADR-022, S1). E
+(`ml_predictions`) as previsões do ML do dia, do Postgres para o lakeFS (ADR-027 passo 8).
+
+    silver_to_gold  >>  release  >>  [serve, ml_predictions]
+
+A release é uma tarefa própria (I6) para que os retries de uma não repitam a outra: se a tag falhar, repete-se só a
+release (que reutiliza o manifest que ficou sem tag), sem refazer o gold.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -45,8 +50,6 @@ with DAG(
         from silver.lake import Lake
         from silver.run import GateFailed
 
-        from gold.release import release_day
-
         day = (logical_date - timedelta(days=1)).date()
         lake = Lake.from_env()
         try:
@@ -62,11 +65,28 @@ with DAG(
             # o catálogo e o G3 do dia no OpenMetadata ANTES da release: assim as tabelas já existem quando o
             # LATEST_STABLE se mexe e a propriedade `release` de cada uma é atualizada (melhor esforço, nunca falha)
             openmetadata.publish(lake, day)
-            # a release do dia (ADR-019 D7/D9): tag + manifest; o LATEST_STABLE só avança sozinho com G3 pass
-            r = release_day(lake, day)
-            print(r)
-            out.update(release=r.tag, release_created=r.created, latest_stable_moved=r.pointer_moved)
         return out
+
+    @task(executor_config=PROJECT_IMAGE)
+    def release(gold: dict) -> dict:
+        """A release do dia (ADR-019 D7/D9): tag + manifest; o LATEST_STABLE só avança sozinho com G3 pass e se não
+        estiver congelado por um rollback (I5). Idempotente: um retry depois de uma tag falhada reutiliza o manifest
+        que ficou sem tag, em vez de criar outra release (I6)."""
+        from datetime import date
+
+        from gold.release import release_day
+        from silver.lake import Lake
+
+        if gold.get("skipped"):
+            print(f"{gold['day']}: sem gold, sem release")
+            return {**gold, "release": None}
+        r = release_day(Lake.from_env(), date.fromisoformat(gold["day"]))
+        print(r)
+        if r.pointer_frozen:
+            print(f"ATENÇÃO: o LATEST_STABLE está congelado (rollback); {r.tag} não passou a ser a release estável. "
+                  "Para retomar: python -m gold.release point --unfreeze")
+        return {**gold, "release": r.tag, "release_created": r.created, "latest_stable_moved": r.pointer_moved,
+                "latest_stable_frozen": r.pointer_frozen}
 
     @task(executor_config=PROJECT_IMAGE, trigger_rule="all_done")
     def serve() -> dict:
@@ -117,4 +137,4 @@ with DAG(
         return {"day": day.isoformat(), "rows": len(rows), "path": live.publish_day(lake, day, rows, truth=truth),
                 "validation": [f"{r['task']} {r['asset_id']}: {r.get('caught')}/{r.get('events')}" for r in checked]}
 
-    silver_to_gold() >> [serve(), ml_predictions()]
+    release(silver_to_gold()) >> [serve(), ml_predictions()]

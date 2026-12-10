@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from silver import gate_results
+from silver.lake import MISSING, fresh_branch
 from silver.run import GateFailed
 from silver.transform import SilverError
 
@@ -46,7 +47,7 @@ def _inputs(lake, commit: str, paths: list[str]) -> dict:
         dt, hour = path.split("/")[1], path.split("/")[2]
         try:
             att = json.loads(lake.read(commit, f"_gates/g2/{dt}/{hour}.json"))
-        except Exception:                        # silver anterior aos gates: não há prova
+        except MISSING:                          # silver anterior aos gates: não há prova (outro erro rebenta, M10)
             att = {}
         parts[path] = {"checksum": lake.checksum(commit, path), "g2": att.get("status", "desconhecido"),
                        "bronze_commit": att.get("bronze_commit", UNKNOWN_BRONZE)}
@@ -59,7 +60,7 @@ def _keep_previous_inputs(lake, target: str, gate_path: str, attested: dict, inp
     silver que ela regista (continua a existir e tem exatamente essa silver)."""
     try:
         previous = json.loads(lake.read(target, gate_path))
-    except Exception:
+    except MISSING:                              # 1.ª vez deste dia; outro erro rebenta (M10)
         return inputs
     old = previous.get("inputs", {})
     if previous.get("files") == attested and old.get("silver_partitions") == inputs["silver_partitions"]:
@@ -88,7 +89,9 @@ def run_day(lake, day: date, *, target: str = "main", hook=None, keep_branch: bo
 
     branch = f"gold-{day.isoformat()}"
     gate_path = f"_gates/g3/dt={day.isoformat()}.json"
-    lake.ensure_branch(branch, target)
+    # sempre um branch novo a partir do `target` de agora (I1): um gold-D de uma corrida anterior tem a base e os hooks
+    # antigos; se o G3 dele falhou, fica guardado como autopsy-gold-D-<carimbo>
+    fresh_branch(lake, branch, target, gate_path=gate_path)
     hook("branch")
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -138,7 +141,8 @@ def run_day(lake, day: date, *, target: str = "main", hook=None, keep_branch: bo
 
     if report.status == "fail":                  # o hook do lakeFS recusaria de qualquer forma; aqui falha-se cedo e alto
         gate_results.publish(lake, branch, gate_path, merged=False, ref=branch)    # o dashboard de qualidade (ADR-023)
-        raise GateFailed(f"G3 falhou para {day}: {report.summary}. O branch {branch} fica por juntar para autópsia.")
+        raise GateFailed(f"G3 falhou para {day}: {report.summary}. O branch {branch} fica por juntar para autópsia "
+                         f"(a corrida seguinte guarda-o como autopsy-{branch}-<carimbo> e começa de um branch novo).")
     lake.merge(branch, target, f"gold: {day.isoformat()}")
     hook("merge")
     gate_results.publish(lake, branch, gate_path, merged=True, ref=lake.resolve(target))  # melhor esforço (ADR-023)

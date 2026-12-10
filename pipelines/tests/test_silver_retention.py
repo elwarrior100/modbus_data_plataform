@@ -36,6 +36,9 @@ def test_only_old_days_with_a_release_of_that_day_and_the_next_leave():
     left = lake.list("main", "silver/")
     assert not any("2026-11-25" in p for p in left) and any("2026-11-26" in p for p in left)
     assert lake.list("main", "_gates/g2/dt=2026-11-25/")           # as provas ficam
+    proof = json.loads(lake.read("main", "_gates/retention/silver/dt=2026-11-25.json"))   # a prova que o hook do G2 exige
+    assert proof["kind"] == "retention" and proof["day"] == "2026-11-25" and proof["released_next_day"] is True
+    assert not lake.list("main", "_gates/retention/silver/dt=2026-11-26")   # só para os dias que saem
     assert not any(b.startswith("main-retention") for b in lake.branches)     # o branch de trabalho foi apagado
 
 

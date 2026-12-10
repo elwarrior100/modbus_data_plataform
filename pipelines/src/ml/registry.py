@@ -7,11 +7,14 @@
 
 Publicar uma versão e aprová-la são dois passos (e dois commits), como uma release e o `LATEST_STABLE`: treinar não põe
 um modelo em produção; aprovar é uma decisão (um humano corre `python -m ml.registry approve T1 v1`). Voltar atrás é
-aprovar a versão anterior. Os hooks do lakeFS não tocam em `ml/` (só em silver/, gold/ e _releases/).
+aprovar a versão anterior.
 
-O `joblib` é um pickle: carregar um pickle corre código. Aqui só se carrega do nosso próprio lake, escrito pelo
-nosso treino; nunca de um sítio que outra pessoa controle.
+O `joblib` é um pickle: carregar um pickle corre código. Por isso o card guarda o sha256 do modelo (`model_sha256`) e o
+checksum que o lakeFS lhe deu (`model_checksum`); `load` recusa um modelo cujos bytes não batem com o sha256, e o hook
+`quality/hooks/ml_pre_merge.lua` recusa no merge um modelo ou um APPROVED que não batam com o card. Protege contra
+enganos e escritas por fora do registo; não contra quem tenha a chave de administrador do lakeFS (ADR-008).
 """
+import hashlib
 import io
 import json
 import sys
@@ -36,10 +39,13 @@ def publish(lake, task: str, payload: dict, card: dict) -> str:
     model_path, card_path = _paths(task, version)
     buf = io.BytesIO()
     joblib.dump(payload, buf, compress=3)
-    card = {**card, "task": task, "version": version, "published_at": datetime.now(timezone.utc).isoformat()}
+    data = buf.getvalue()
+    card = {**card, "task": task, "version": version, "published_at": datetime.now(timezone.utc).isoformat(),
+            "model_sha256": hashlib.sha256(data).hexdigest()}
     branch = f"ml-model-{task.lower()}-{version}"
     lake.ensure_branch(branch, "main")
-    lake.upload(branch, model_path, buf.getvalue())
+    lake.upload(branch, model_path, data)
+    card["model_checksum"] = lake.checksum(branch, model_path)     # o que o hook do lakeFS confere no merge
     lake.upload(branch, card_path, json.dumps(card, ensure_ascii=False, indent=1, default=str).encode())
     lake.commit(branch, f"ml: modelo {task} {version}", {"ml_task": task, "ml_version": version,
                                                           "data_ref": str(card.get("data_ref")),
@@ -80,7 +86,16 @@ def load(lake, task: str, ref: str = "main") -> tuple[dict, dict] | None:
     if card.get("sklearn") and card["sklearn"] != sklearn.__version__:
         # um modelo guardado noutra versão do scikit-learn pode carregar e dar números diferentes, sem erro
         raise RuntimeError(f"{task} {version} foi treinado com scikit-learn {card['sklearn']}; aqui há {sklearn.__version__}")
-    return joblib.load(io.BytesIO(lake.read(ref, model_path))), card
+    data = lake.read(ref, model_path)
+    expected = card.get("model_sha256")
+    if expected is None:
+        # modelos publicados antes de 09-12 não têm o sha256: carregam com aviso; publicar de novo para os selar
+        print(f"AVISO: {task} {version} sem model_sha256 no card (publicado antes da verificação); "
+              "republicar e aprovar de novo", file=sys.stderr)
+    elif hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError(f"{task} {version}: o model.joblib não é o que o card descreve (sha256 diferente); "
+                           "não se carrega")
+    return joblib.load(io.BytesIO(data)), card
 
 
 if __name__ == "__main__":

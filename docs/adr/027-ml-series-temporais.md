@@ -5,6 +5,8 @@ imagens; este ADR fixa-as por escrito, com as métricas declaradas ANTES de trei
 **Liga a:** PLAN Fase 8 (DoD), ADR-019 (gold, releases, `LATEST_STABLE`), ADR-026 (memória da Oracle, P2a, Superset),
 o simulador (`ot/simulator`, cenários `drift`, `spike`, `noise_burst`, `sensor_stuck`).
 
+**Atualização (09-12):** aceite e em produção (DoD 1–4 da Fase 8 cumpridos; falta a validação ao vivo, até ~05-01-2027).
+
 ## 1. O que a Fase 8 tem de provar (DoD do PLAN)
 1. o modelo **bate o baseline** numa métrica declarada à partida (secção 2);
 2. uma **auditoria confirma** que não há *leakage* nas features (cada feature no instante *t* só usa dados ≤ *t*);
@@ -352,3 +354,9 @@ A medição da semana (ADR-026 passo 11) passa a incluir estes pods.
    3,9 vs 3,4 h, motor 3,8 vs 3,0 h; T2 0,63/0,89 °C vs naive 1,57/1,92). **Resumo da Fase 8 no backtest: T1, T2 e T4
    batem o baseline; o T5 deteta o que o G2 não vê, mas com avisos falsos a mais — fica fora da produção.**
 10. **Validação ao vivo** (~1 mês, pode correr em paralelo com a Fase 9) e fecho do DoD da Fase 8.
+   **Proposta (09-12, avaliação de 08-12, achado I10):** o histórico e o ao vivo vêm do mesmo gerador de avarias, por
+   isso "bater o baseline" mede sobretudo se o modelo reaprende a física do simulador. Antes de fechar a fase, juntar à
+   validação ao vivo uma semana de cenários que o treino **nunca viu** (deriva noutra forma e duração, ruído mais
+   alto, um sensor parado ao mesmo tempo que uma deriva), com a métrica e o limiar **declarados aqui antes** de os
+   correr: recall do T1 com o mesmo orçamento de avisos, e o erro do T2 contra o naive. Por decidir com o Stéphane
+   (não muda nada na Oracle além do plano de cenários do simulador; €0).

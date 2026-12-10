@@ -181,3 +181,35 @@ def test_releases_pointer_and_rollback_on_the_real_lakefs(scratch):
     rows = con.execute(f"SELECT count(*) FROM read_parquet('s3://{repo.id}/{first.tag}/gold/kpi_asset_day/dt={SATURDAY}/data.parquet')").fetchone()[0]
     print(f"lido pela tag {first.tag} na porta S3: {rows} linhas")
     assert rows == rel.read_manifest(lake, first.tag)["tables"][f"gold/kpi_asset_day/dt={SATURDAY}/data.parquet"]["rows"]
+
+
+def test_the_g3_hook_refuses_any_gold_removal(scratch):
+    lake, repo = scratch
+    run_day(lake, SATURDAY)                                            # gold válido no main
+    path = gold_path("fact_asset_hour", SATURDAY)
+    repo.branch("apagar-gold").create(source_reference="main")
+    repo.branch("apagar-gold").object(path).delete()
+    repo.branch("apagar-gold").commit("apagar gold")
+    assert "não se apaga" in refused(lambda: repo.branch("apagar-gold").merge_into(repo.branch("main"), message="m"))
+    assert lake.list("main", path)
+
+
+def test_the_ml_hook_accepts_the_registry_and_refuses_swapped_models(scratch):
+    from ml import registry
+    lake, repo = scratch
+    version = registry.publish(lake, "T1", {"modelo": [1, 2]}, {"sklearn": None})   # merge real, com o hook
+    registry.approve(lake, "T1", version)
+    assert registry.approved(lake, "T1") == version
+    path = f"ml/models/T1/{version}/model.joblib"
+    repo.branch("trocar").create(source_reference="main")
+    repo.branch("trocar").object(path).upload(data=b"outro modelo", mode="w")
+    repo.branch("trocar").commit("trocar o modelo")
+    assert "checksum diferente" in refused(lambda: repo.branch("trocar").merge_into(repo.branch("main"), message="m"))
+    repo.branch("apagar").create(source_reference="main")
+    repo.branch("apagar").object(path).delete()
+    repo.branch("apagar").commit("apagar o modelo")
+    assert "não se apagam" in refused(lambda: repo.branch("apagar").merge_into(repo.branch("main"), message="m"))
+    repo.branch("aprovar").create(source_reference="main")
+    repo.branch("aprovar").object("ml/models/T1/APPROVED").upload(data="v99\n", mode="w")
+    repo.branch("aprovar").commit("aprovar uma versão que não existe")
+    assert "sem card.json" in refused(lambda: repo.branch("aprovar").merge_into(repo.branch("main"), message="m"))

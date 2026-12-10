@@ -1,7 +1,10 @@
 # ADR-021: um repositório lakeFS por período (teto para os metadados e para a GC)
 
-**Estado:** aceite (2026-11-23, escolhas na secção 5). Nenhum código ainda: o script e o ensaio vêm antes de 1-1-2027.
+**Estado:** aceite (2026-11-23, escolhas na secção 5). Script, variável única e ensaio no local feitos a 2026-12-09/10
+(secções 7 e 8, por rever); a primeira rotação real é a 1-1-2027 (runbook da plataforma).
 **Liga a:** ADR-015 (retenção e GC), ADR-016 (cópia em pacotes), ADR-019 (gold e releases), ADR-020 (crescimento do lake).
+
+**Atualização (10-12):** script e ensaio feitos (avaliação de 08-12, achado C1); ver secções 7 e 8.
 
 ## 1. O problema, em simples
 
@@ -112,3 +115,140 @@ variável da plataforma, um ensaio completo no cluster local, a secção do runb
 - Mais um procedimento de operação, com script, ensaio e runbook.
 - O nome do repositório passa a ser uma variável única na plataforma.
 - A rastreabilidade de uma release antiga passa a ser pelo manifest e pelo registo exportado, não pelo lakeFS.
+
+## 7. Desenho escolhido (2026-12-09, por rever)
+
+### 7.1 Um bucket por ano, não um prefixo
+O repositório novo vive num **bucket SeaweedFS próprio** (`lake-2027`, storage namespace `s3://lake-2027`), não num
+prefixo do bucket `lake`. As razões, por ordem de peso:
+
+| | Bucket novo (`s3://lake-2027`) — escolhido | Prefixo (`s3://lake/industrial-lake-2027`) |
+|---|---|---|
+| A GC do antigo pode apagar o novo? | **não**: a GC só lista e apaga dentro do namespace do seu repositório, e o do antigo é `s3://lake` | **sim, é o risco**: o namespace do antigo é a RAIZ do bucket `lake`, por isso o prefixo do novo fica DENTRO dele; a GC do antigo veria os ficheiros do novo como "não referenciados" |
+| A cópia para o Object Storage passa para o novo e exclui o antigo | basta o `lake-sync` ler `LAKE_BUCKET` | precisava de filtros de inclusão/exclusão no rclone, frágeis |
+| Apagar o antigo ao fim de 30 dias | apagar o repositório e o bucket `lake` (2 comandos) | apagar milhares de objetos um a um, sem tocar no prefixo do novo |
+| Chave só de leitura da cópia (`lake-reader`) | tem de passar a ler o bucket novo (um passo em dezembro) | não mudava |
+
+O único custo do bucket novo é esse passo da chave de leitura (`scripts/seaweedfs-lake-reader.sh lake lake-2027`,
+mexe no cofre e reinicia o SeaweedFS: faz-se em dezembro, não no dia).
+
+### 7.2 O nome numa só variável por ambiente
+- `envs/<env>/lake/lake.env` (plataforma) tem `LAKEFS_REPOSITORY` e `LAKE_BUCKET`. Um Kustomize gera a partir dele um
+  ConfigMap `lake-repository` em cada namespace que o usa (local: ingest, airflow, data; Oracle: + ops, backup); a
+  aplicação Argo CD `lake-config` (onda 1) aplica-o.
+- Leem-no: o writer (`ingest`), as tarefas do Airflow (`workers.env`), a GC (`data/lakefs-gc`), o `silver-freshness`, o
+  `pipeline-freshness` e o ensaio de restauro (`ops`), a cópia `lake-sync` (`backup`, o bucket) e os scripts
+  (`lakefs-gc-sweep.sh`, `seaweedfs-lake-reader.sh`). O código da aplicação mantém o default `industrial-lake`.
+- **Teste no CI**: `scripts/check-lake-name.sh` (passo do workflow `validate` da plataforma) falha se `industrial-lake…`,
+  `s3://<bucket>`, `lake:<bucket>` ou `Bucket="<bucket>"` aparecerem fora do `lake.env` (documentação fora). Provado
+  nos dois sentidos (passa no estado atual; um ficheiro com o nome à mão faz falhar).
+- A GC, a cópia e o ensaio só olham para o repositório/bucket **atual**: ao mudar o `lake.env`, o antigo sai da GC, da
+  cópia e do ensaio **sozinho** (o ensaio lista-o como "não verificado").
+- A cópia em pacotes tem uma pasta por bucket: o `lake` fica como está (`bundles/…`, `catalog/…`); qualquer outro em
+  `bundles/<bucket>/` e `catalog/<bucket>/`. Assim o bucket novo **começa sem catálogo, logo num pacote completo**, com
+  um catálogo só seu (§5.2, ponto 1), e a regra de ciclo de vida dos 9 dias (prefixos `bundles/` e `catalog/`) apanha-o.
+
+### 7.3 O script (`scripts/lakefs-rotate.sh` + `scripts/lakefs_rotate.py`, na plataforma)
+Tudo é ensaio por omissão; `--apply` faz. Subcomandos: `rotate <antigo> <novo> <bucket>`, `resume <antigo> <novo>`,
+`delete-old <antigo>`, `status`, `undo-read-only`.
+- **Verificações:** o novo e o bucket não existem; tamanho real do antigo (main por pasta, bucket inteiro e quanto é
+  metadados `_lakefs/`); disco livre do SeaweedFS ≥ 2× a cópia + 2 GB; o `lake.env` do cluster nomeia o antigo; na
+  Oracle, a regra dos 2 dias (lê o catálogo mais recente da cópia do bucket antigo: poucos pedidos de leitura) e o
+  tamanho da cópia; **no local diz que não há Object Storage e que a regra não se aplica**.
+- **A cópia (seed) custa €0:** para cada objeto do main do antigo (menos `_lakefs_actions/`, que o `install_hooks.py`
+  instala), o lakeFS dá um endereço no namespace do novo, o SeaweedFS copia os bytes lá dentro (S3 CopyObject, do
+  lado do servidor: nada passa pelo Mac nem pelo Object Storage) e o lakeFS regista-o com o **mesmo checksum e
+  tamanho** (`linkPhysicalAddress`). O novo tem cópias reais no seu bucket (apagar o antigo não o parte; a GC do novo
+  pode apagá-las mais tarde). Um commit (`rotation: state of <antigo> main`, metadados com o commit de origem) e um
+  merge, **antes** dos hooks (pediam prova G2/G3 de todas as horas copiadas). Vai junto `_archive/<antigo>/commits.jsonl`
+  (o registo do main) e `tags.json` (passo 7 da secção 2). No fim confere objeto a objeto (caminho, checksum, tamanho).
+- **Release de arranque:** a release para onde o `LATEST_STABLE` do antigo apontava (ou, sem ponteiro, a mais recente)
+  volta a ter tag no novo **com o mesmo nome** (o manifest veio na cópia; o hook `release_pre_create_tag` confere
+  manifest, G3 e checksums contra o novo). Se o ponteiro copiado já a nomeia, fica; senão escreve-se por merge (o hook
+  `release_pointer_pre_merge` confere). Os consumidores (BI) não veem mudança de nome.
+- **O antigo só de leitura:** proteção de branch `*` (nenhuma escrita nem commit em nenhum branch) e metadados do
+  repositório `rotated_to`, `rotated_at`, `delete_not_before` (+30 dias). O lakeFS 1.86 não deixa marcar um
+  repositório existente como `read_only`; a proteção `*` faz o mesmo para escritas.
+- **Pausa:** como o `restore-mode.sh` (Argo CD sem auto-sync, writer e scheduler a 0), mas o lakeFS fica no ar. O
+  collector continua a encher o spool: nada se perde.
+- **`delete-old`:** recusa antes de `delete_not_before`, se o `lake.env` não nomear o repositório para onde rodou, sem
+  25 releases e `LATEST_STABLE` no novo, sem um ensaio de restauro do novo com sucesso (Oracle), se a reconciliação
+  falhar, ou se outro repositório usar o mesmo bucket; depois pede o nome **escrito à mão** e apaga repositório e bucket.
+- **Repetível:** se um `--apply` parar a meio, correr o mesmo comando continua (o seed reconhece-se pelo commit).
+
+## 8. Ensaio no local (2026-12-09/10)
+
+`industrial-lake` (s3://lake) → `industrial-lake-drill` (s3://lake-drill), no cluster local, e depois de volta. Os
+componentes passaram a usar o novo à mão (o Argo CD local segue o `main` do GitHub, onde isto ainda não está):
+ConfigMaps `lake-repository` gerados de uma cópia do `envs/local/lake` com o nome de ensaio, `kubectl set env` no writer
+e a variável acrescentada ao modelo de pod das tarefas do Airflow (os mesmos dois diffs que ficam por aplicar).
+
+**O que se mediu** (dry run em 14 s; os números são do local, que é pequeno):
+
+| | |
+|---|---|
+| main do `industrial-lake` | 921 objetos, 221,7 MB (bronze 91 MB, silver 128 MB, gold 0,4 MB, ml 1,9 MB) |
+| bucket `lake` inteiro | 93 039 objetos, **3 753 MB, dos quais 1 783 MB de metadados `_lakefs/`** |
+| bucket `lake-drill` depois da cópia | 224 MB: o caderno novo é **17× mais pequeno** que o antigo |
+| registo exportado | 7 016 commits do main → `_archive/industrial-lake/commits.jsonl` (2,7 MB) |
+
+**Tempos** (`rotate --apply`, corrida limpa, 20:23 UTC):
+
+| Fase | Tempo |
+|---|---|
+| verificações (medir main e bucket, disco) | 10 s |
+| 1 pausa (Argo CD, writer e scheduler a 0, esperar tarefas) | 32 s na 1.ª vez (2 s se já pausado) |
+| 2 bucket + repositório + proteção + regras de GC | < 1 s |
+| 3 cópia: 917 objetos, 221,6 MB, ~256 objetos/s, + registo + verificação | 5 s (cópia 3,6 s) |
+| 4 hooks (`install_hooks.py`) | 1 s |
+| 5 release de arranque + `LATEST_STABLE` | 1 s |
+| 6 antigo só de leitura | < 1 s |
+| troca à mão dos componentes (no local) | < 1 min |
+| `resume`: retomar, writer reiniciado, 1.º commit de bronze no novo | 61 s |
+| reconciliação spool ↔ bronze no novo | 13 s |
+
+O writer esteve parado ~3 min (20:20:50 → 20:23:57), contando duas paragens por erros do script (abaixo). Na Oracle
+juntam-se o commit + `promote-oracle.sh` + a sincronização do Argo CD (minutos) e a cópia maior: com ~30–50 mil
+objetos a ~250/s, 2–4 min. Nenhuma amostra se perde (o spool guarda).
+
+**Provas** (output guardado nas notas da sessão):
+- cópia conferida objeto a objeto: `917 in industrial-lake, 917 in industrial-lake-drill: missing 0, extra 0, different 0`;
+- release de arranque `gold-v1.0.0_202612081251` (o antigo não tinha `LATEST_STABLE`, por isso a mais recente; G3
+  `warn`): tag criada no novo com o hook `release_pre_create_tag` a passar, e `LATEST_STABLE` escrito por merge com o
+  hook `release_pointer_pre_merge` a passar;
+- writer: `LAKEFS_REPOSITORY in its pod: industrial-lake-drill`, 1.º lote no novo 61 s depois; reconciliação
+  **OK** (0 em falta, 0 a mais, 0 duplicados; 1 797 236 amostras exportadas);
+- silver: a hora 19 (só 6 min de dados, a VM tinha arrancado às 19:54) foi **recusada pelo G2** no novo (branch de
+  autópsia no `industrial-lake-drill`, nenhum no antigo: a tarefa usou o novo); a hora 20 passou o G2 e entrou no main
+  do novo às 22:42 (49 121 linhas);
+- gold: o dia 2026-12-05 refeito no novo (G3 `warn`, 1 027 076 amostras) deu exatamente o mesmo gold, e a release
+  reconheceu-a como a release de arranque (`created=False`): a cópia é fiel até aos checksums;
+- hooks: um merge de silver sem atestação G2 foi recusado (`HTTP 412 … pre-merge hook aborted … g2_attestation`);
+- antigo só de leitura: criar um branch passa, mas escrever nele ou no main dá `HTTP 403 cannot write to protected branch`;
+- `delete-old industrial-lake` recusou: `its 30 days are not over (delete_not_before 2027-01-08…)`.
+
+Durante a noite (o Mac dormiu) várias corridas do Airflow falharam por **não conseguirem clonar o repositório do
+GitHub** (sem rede) e algumas horas pelo G2 (dados parciais): nada disto vem da rotação.
+
+**Achados corrigidos no ensaio:**
+1. `scripts/lakefs-repo.sh` saía sempre com erro (1 ou 143) depois de fazer tudo: o `set -e` aplica-se dentro do `trap`
+   e o `kill`/`wait` do port-forward falhavam. Corrigido (`|| true`); já acontecia antes, ninguém via o código de saída.
+2. `lakefs_rotate.py`: um parâmetro `path` da função da API colidia com o parâmetro `path` do lakeFS. Corrigido.
+3. Um `--apply` que pare a meio agora continua ao repetir o comando (antes recusava por o novo já existir).
+4. O teste do CI apanhou o nome `s3://lake` num comentário do próprio script, e um `.pyc`: corrigido (`grep -I`).
+5. Para desfazer à mão: o **selfHeal do Argo CD não tira** uma variável acrescentada com `kubectl set env` (o campo não
+   é dele): teve de se tirar à mão. Numa rotação real isto não acontece (a variável vem do git).
+
+**Volta ao estado anterior** (10-12, 15:05–15:11 UTC, ~6 min): writer e scheduler a 0; os 43 lotes que o writer tinha
+exportado para o ensaio voltaram a `pending` no spool e foram reescritos no `industrial-lake` pelo caminho normal (G1);
+proteção do `industrial-lake` reposta (`main`) e metadados da rotação apagados (`undo-read-only`); ConfigMaps de ensaio
+apagados; modelo de pod do Airflow reposto; cópia do ponteiro no Postgres do BI (`serving.latest_stable`, escrita
+pela corrida de gold do ensaio) apagada; Argo CD de novo com auto-sync (todas as aplicações Synced/Healthy); a hora 20
+de silver repetida no `industrial-lake`; reconciliação no `industrial-lake` **OK** (0/0/0, 1 906 178 amostras); repositório
+`industrial-lake-drill` e bucket `lake-drill` apagados. Ficam no Airflow, como histórico, a corrida manual de gold e a
+de silver do ensaio.
+
+**Por fazer antes de 1-1-2027:** aplicar os diffs pendentes (writer e Airflow lerem `LAKEFS_REPOSITORY` do ConfigMap;
+`restore-from-oracle.sh` com a pasta por bucket), rever e fazer commit, promover para a Oracle e confirmar lá que todos
+os componentes leem a variável; dar à chave `lake-reader` o bucket `lake-2027` (dezembro); um dry run na Oracle para
+ver os números reais; o lembrete no calendário; a rotação no dia (runbook da plataforma).

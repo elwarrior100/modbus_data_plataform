@@ -18,7 +18,10 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-OURS = re.compile(r"^(etl-[0-9a-f]{8,}|silver-\d{4}-\d{2}-\d{2}-\d{2}|retention-\d{8}|retention-silver-\d{8})$")
+# autopsy-…: o branch de um gate falhado, guardado por silver/lake.py:fresh_branch (nunca junto: sai pela regra dos
+# branches por juntar)
+OURS = re.compile(r"^(etl-[0-9a-f]{8,}|silver-\d{4}-\d{2}-\d{2}-\d{2}|retention-\d{8}|retention-silver-\d{8}"
+                  r"|autopsy-(silver-\d{4}-\d{2}-\d{2}-\d{2}|gold-\d{4}-\d{2}-\d{2})-\d{8}T\d{6}Z(-\d+)?)$")
 BRONZE_DAY = re.compile(r"^bronze/dt=(\d{4}-\d{2}-\d{2})/$")
 KEEP_BRONZE_DAYS = 15
 DAY = 86400

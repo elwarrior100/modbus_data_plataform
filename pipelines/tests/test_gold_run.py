@@ -131,3 +131,60 @@ def test_the_first_gold_day_takes_the_initial_state_from_the_older_silver(lake, 
                                        FROM '{local}' ORDER BY 1, 2""").fetchall())
     assert rows[0] == rows[1]
     assert sum(r[-1] for r in rows[0]) == 600                     # só os 10 min sem comunicação do motor (dom. 20:00)
+
+
+# --- I1: um branch de uma corrida anterior nunca se reutiliza ----------------------------------------------------------
+
+def _base_seen_by_the_rerun(lake):
+    """Um hook que guarda o que o branch gold-D tem logo depois de criado (a base da corrida)."""
+    seen = {}
+
+    def spy(step):
+        if step == "branch":
+            seen.update(lake.branches[f"gold-{SUNDAY}"]["committed"])
+    return seen, spy
+
+
+def test_after_a_failed_g3_the_rerun_starts_from_the_current_main_and_keeps_the_autopsy(lake_sat):
+    """I1: o G3 falha e o branch fica para autópsia; entretanto o main avança (silver corrigida e hooks novos em
+    _lakefs_actions/). A repetição guarda o branch antigo como autopsy-gold-D-<carimbo> e trabalha num branch novo, cuja
+    base é o main ATUAL (com os hooks atuais), e não a base velha do branch que falhou."""
+    lake = lake_sat
+    main = lake.branches["main"]["committed"]
+    removed = {p: main.pop(p) for p in [f"silver/dt={SUNDAY}/hour={h:02d}/data.parquet" for h in range(5, 13)]}
+    with pytest.raises(GateFailed, match="G3-04"):
+        run_day(lake, SUNDAY)
+    old_base = dict(lake.branches[f"gold-{SUNDAY}"]["committed"])
+
+    main.update(removed)                                                      # a silver em falta chegou ao main…
+    main["_lakefs_actions/g3_pre_merge.yaml"] = b"hooks: versao nova"         # …e os hooks mudaram
+    main_now = dict(main)
+    seen, spy = _base_seen_by_the_rerun(lake)
+    result = run_day(lake, SUNDAY, hook=spy)
+
+    assert seen == main_now                                                         # o branch novo nasce igual ao main
+    assert seen["_lakefs_actions/g3_pre_merge.yaml"] == b"hooks: versao nova"   # a base tem os hooks atuais
+    assert all(p in seen for p in removed)                                       # e a silver atual
+    assert "_lakefs_actions/g3_pre_merge.yaml" not in old_base                   # (o branch velho não os tinha)
+    assert result.g3_status == "pass" and len(gold(lake)) == len(TABLES) and gold_branches(lake) == set()
+    autopsy = [b for b in lake.branches if b.startswith(f"autopsy-gold-{SUNDAY}-")]
+    assert len(autopsy) == 1                                                     # a prova do "não" ficou guardada
+    att = json.loads(lake.read(autopsy[0], f"_gates/g3/dt={SUNDAY}.json"))
+    assert att["status"] == "fail"
+
+
+def test_a_branch_left_by_a_crash_is_replaced_by_one_from_the_current_main(lake_sat):
+    """I1, o outro caso: a corrida morreu a meio (sem gate falhado). O branch velho não é prova de nada: apaga-se e a
+    repetição começa de um branch novo a partir do main atual (sem branch de autópsia)."""
+    lake = lake_sat
+
+    def die(name):
+        if name == "commit":
+            raise RuntimeError("morreu no commit")
+    with pytest.raises(RuntimeError):
+        run_day(lake, SUNDAY, hook=die)
+    lake.branches["main"]["committed"]["_lakefs_actions/g3_pre_merge.yaml"] = b"hooks: versao nova"
+    seen, spy = _base_seen_by_the_rerun(lake)
+    assert run_day(lake, SUNDAY, hook=spy).g3_status == "pass"
+    assert seen["_lakefs_actions/g3_pre_merge.yaml"] == b"hooks: versao nova"
+    assert not [b for b in lake.branches if b.startswith("autopsy-")] and gold_branches(lake) == set()

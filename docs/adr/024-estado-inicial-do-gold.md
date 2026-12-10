@@ -2,6 +2,8 @@
 
 **Estado:** proposto (2026-11-25), no disco, por rever pelo Stéphane. Corrige o ADR-019 (K3, "estado inicial").
 
+**Atualização (09-12):** implementado; o código está no `main` e corre na Oracle (ver docs/diario.md, 30-11).
+
 ## 1. Contexto: o MOTOR-01 "sem dados" na Oracle
 
 O dashboard de qualidade (ADR-023) mostrou o MOTOR-01 com `coverage` 0 e `no_data_s` 86 400 no `kpi_asset_day` dos

@@ -1,5 +1,6 @@
-# Tests every push; on main, also builds the three images, scans them (Trivy) and publishes them to GHCR with SBOM and
-# provenance, tagged with the commit SHA. Actions are pinned by commit SHA (Dependabot keeps them current).
+# Tests every push (unit tests, and integration tests against a real Postgres and lakeFS); on main, also builds the
+# three images, scans them (Trivy) and publishes them to GHCR with SBOM and provenance, tagged with the commit SHA.
+# Actions are pinned by commit SHA (Dependabot keeps them current).
 # Runs natively on arm64 (the Mac VM and the Oracle VM are both arm64), so no emulation is needed.
 # Deploying is not done here: the tag is set in the platform repository and Argo CD applies it (ADR-010).
 name: ci
@@ -32,9 +33,39 @@ jobs:
         working-directory: ${{ matrix.project }}
         run: uv run pytest -q   # tests that need a real lakeFS skip themselves without credentials
 
+  # The tests the job above skips: the spool, G1 and live writes against a real Postgres/TimescaleDB, and the G2/G3
+  # Lua hooks, the silver/gold pipelines, retention and serving against a real lakeFS. The stack (TimescaleDB,
+  # SeaweedFS, lakeFS 1.86.0) is the production one, pinned by the same digests, started by .github/ci/lake-up.sh
+  # (also runnable on a Mac with Docker). lakeFS credentials are created by setup_lakefs in this run, never from git.
+  # A skip for a missing lakeFS/Postgres here is a failure: it would mean the critical tests silently stopped running.
+  integration:
+    name: integration (${{ matrix.project }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [ingest, pipelines]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: start Postgres, SeaweedFS and lakeFS (setup_lakefs, repository, production hooks)
+        run: .github/ci/lake-up.sh
+      - name: pytest (with Postgres and lakeFS)
+        working-directory: ${{ matrix.project }}
+        shell: bash
+        run: |
+          uv run pytest -q -rs 2>&1 | tee "$RUNNER_TEMP/pytest.log"
+          if grep -E "^SKIPPED .*(sem lakeFS|sem Postgres)" "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::integration tests were skipped although the stack is up"; exit 1
+          fi
+      - name: service logs (on failure)
+        if: failure()
+        run: for c in ci-lake-lakefs ci-lake-seaweedfs ci-lake-postgres; do echo "== $c"; docker logs --tail 200 "$c" 2>&1 || true; done
+
   image:
     name: image (${{ matrix.image }})
-    needs: test
+    needs: [test, integration]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     permissions:

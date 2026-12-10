@@ -36,6 +36,7 @@ def test_one_action_per_event_so_hooks_never_run_in_parallel():
 def test_the_gold_actions_extend_the_base_ones():
     assert set(ACTIONS) == {"g2", "protect"}                   # a base; o __main__ instala {**ACTIONS, **GOLD_ACTIONS}
     assert [h for h, _ in ACTIONS["g2"][2]] == ["g2_attestation"]
-    assert [h for h, _ in GOLD_ACTIONS["g2"][2]] == ["g2_attestation", "g3_attestation", "release_pointer"]  # por ordem
+    assert [h for h, _ in GOLD_ACTIONS["g2"][2]] == ["g2_attestation", "g3_attestation", "release_pointer",
+                                                       "ml_models"]  # por ordem
     events = {n: _events(GOLD_ACTIONS[n]) for n in GOLD_ACTIONS}
     assert events == {"g2": ["pre-merge"], "release_create": ["pre-create-tag"], "release_delete": ["pre-delete-tag"]}

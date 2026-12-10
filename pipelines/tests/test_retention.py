@@ -119,3 +119,10 @@ def test_bronze_keep_days_below_one_is_refused():
 def test_retention_branches_are_pruned_like_the_others():
     stub = Stub([("retention-20261101", "r1", age(8))], main_history={"r1"})
     assert prune(stub, NOW).delete == ["retention-20261101"]
+
+
+def test_autopsy_branches_are_pruned_by_the_unmerged_rule():
+    from silver.retention import OURS
+    assert OURS.match("autopsy-gold-2026-12-01-20261202T024000Z")
+    assert OURS.match("autopsy-silver-2026-12-01-09-20261201T111500Z")
+    assert not OURS.match("autopsy-qualquer-coisa")

@@ -14,6 +14,8 @@ repeat
   if diff_status ~= 200 then error("G3: não consegui comparar o branch com o destino (" .. diff_status .. ")") end
   for _, d in ipairs(page.results) do
     if d.type == "added" or d.type == "changed" then changed[#changed + 1] = d.path end
+    -- o gold guarda-se para sempre (ADR-020) e as releases apontam para ele: nenhum merge o apaga
+    if d.type == "removed" then error("G3: o gold não se apaga (" .. d.path .. ")") end
     after = d.path
   end
 until not page.pagination.has_more

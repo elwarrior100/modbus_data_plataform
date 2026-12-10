@@ -6,6 +6,8 @@ disco, por rever (sem commit):** T1 (D8), o gold K3 (`pipelines/src/gold/`), o G
 **Liga a:** PLAN §5.4 (gold), §6 (G3), §7 (release tag), Fase 6; ADR-007 (silver), ADR-008 (gates), ADR-009
 (OpenMetadata), ADR-015 (retenção e GC), ADR-016 (cópia em pacotes), ADR-018 (precisão do relógio).
 
+**Atualização (09-12):** implementado e em produção: releases diárias na Oracle (rollback medido em 0,33 s, Fase 6).
+
 ## 1. Contexto
 
 A silver (`silver/dt=…/hour=…/data.parquet`, ~43 mil linhas por hora) está no `main`, hora a hora, com o G2 a impor a

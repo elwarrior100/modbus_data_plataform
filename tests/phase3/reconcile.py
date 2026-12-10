@@ -1,5 +1,5 @@
 """Reconciliação: tudo o que o spool diz ter exportado está no lakeFS, uma só vez, e nada mais.
-Corre no Mac (ambiente de ingest/), com o lakeFS acessível em LAKEFS_ENDPOINT.
+Corre no Mac (ambiente de ingest/), com o lakeFS acessível em LAKEFS_ENDPOINT (repositório: LAKEFS_REPOSITORY).
 
 Janela: o spool só guarda 7 dias de lotes exportados (spool-retention) e o bronze 15. "A mais no lakeFS" só conta a
 partir do evento exportado mais antigo que o spool ainda tem; o que é mais velho já saiu do spool de propósito.
@@ -21,7 +21,8 @@ with psycopg.connect(os.environ["INGEST_DSN"]) as pg:       # o spool está no P
     unassigned = pg.execute("SELECT COUNT(*) FROM events WHERE batch_id IS NULL").fetchone()[0]
 spool = {"exported": exported, "states": states, "total": total, "unassigned": unassigned}
 
-lake = Lake(os.environ["LAKEFS_ENDPOINT"], os.environ["LAKEFS_ACCESS_KEY_ID"], os.environ["LAKEFS_SECRET_ACCESS_KEY"], "industrial-lake")
+lake = Lake(os.environ["LAKEFS_ENDPOINT"], os.environ["LAKEFS_ACCESS_KEY_ID"], os.environ["LAKEFS_SECRET_ACCESS_KEY"],
+            os.environ.get("LAKEFS_REPOSITORY", "industrial-lake"))   # ADR-021: o repositório atual
 in_lake, in_window = [], []
 # O bronze real tem sempre hour=HH no caminho. Os ficheiros bronze/dt=2026-03-0X/data_0.parquet do
 # spike da Fase 0 (dados sintéticos, outro esquema) também estão no main e não fazem parte da ingestão.

@@ -1,16 +1,55 @@
 """As operações no lakeFS de que o pipeline precisa. Cada uma trata o "já está feito" como sucesso."""
+import json
 import os
 import warnings
+from datetime import datetime, timezone
 
 import lakefs
-from lakefs.exceptions import BadRequestException
+from lakefs.exceptions import BadRequestException, NotFoundException
 
 warnings.filterwarnings("ignore", category=lakefs.LakeFSDeprecationWarning)
 
+# "Não existe" (um objeto, um ref): o SDK do lakeFS levanta NotFoundException (ObjectNotFoundException é uma subclasse);
+# o lakeFS em memória dos testes (tests/fake_lake.py) levanta KeyError. Qualquer outro erro (rede, 401, 500) NÃO é
+# "não existe" e tem de rebentar, em vez de ser tratado como "ainda não há" (M10).
+MISSING = (NotFoundException, KeyError)
 
-def _nothing_to_do(error: Exception) -> bool:
+
+def _nothing_to_do(error: BadRequestException) -> bool:
+    """O "nada para commitar/juntar" do lakeFS é um 400 sem código próprio: o SDK não tem uma exceção para ele, por isso
+    a única forma de o distinguir de outro 400 é a mensagem. Só se olha para ela num BadRequestException (M10)."""
     text = str(error).lower()
     return "no changes" in text or "nothing to" in text
+
+
+def fresh_branch(lake, name: str, source: str, *, gate_path: str, now: datetime | None = None) -> str | None:
+    """Cria `name` a partir do commit ATUAL de `source`, mesmo que já exista um branch com esse nome (I1).
+
+    Um branch de trabalho que ficou de uma corrida anterior tem a base antiga: juntá-lo agora era um merge a 3 vias sobre
+    uma base velha, avaliado com os `_lakefs_actions/` (hooks) que lá estavam. Por isso nunca se reutiliza:
+    - se o gate desse branch falhou (`gate_path` diz "fail"), é a prova do "não": guarda-se com outro nome,
+      `autopsy-<name>-<AAAAMMDDTHHMMSSZ>` (o lakeFS não renomeia: cria-se o novo a partir da ponta do antigo e apaga-se
+      o antigo; só o que estava commitado passa, e o gate falhado está commitado). O nome usa `-` e não `/` porque o
+      lakeFS só aceita letras, dígitos, `_` e `-` num branch;
+    - se não (a corrida morreu a meio), o que lá está é trabalho por acabar que a corrida refaz do zero: apaga-se.
+    Devolve o nome do branch de autópsia, ou None se não havia nada a guardar."""
+    autopsy = None
+    if name in lake.branch_names():
+        try:
+            failed = json.loads(lake.read(name, gate_path)).get("status") == "fail"
+        except MISSING:                      # a corrida morreu antes do gate: não há prova a guardar
+            failed = False
+        if failed:
+            stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            autopsy, n = f"autopsy-{name}-{stamp}", 1
+            existing = set(lake.branch_names())
+            while autopsy in existing:       # duas autópsias no mesmo segundo (só em testes, na prática)
+                n += 1
+                autopsy = f"autopsy-{name}-{stamp}-{n}"
+            lake.ensure_branch(autopsy, name)
+        lake.delete_branch(name)
+    lake.ensure_branch(name, source)
+    return autopsy
 
 
 class Lake:
@@ -75,12 +114,17 @@ class Lake:
 
     def merge(self, branch: str, into: str, message: str) -> bool:
         """False se não havia nada para juntar (já estava feito)."""
+        return self.merge_commit(branch, into, message) is not None
+
+    def merge_commit(self, branch: str, into: str, message: str) -> str | None:
+        """Como `merge`, mas devolve o ID do commit de merge (None se não havia nada para juntar). Quem precisa do commit
+        exato que o merge criou (a tag de uma release, I6/M6) usa isto: `resolve(into)` depois do merge pode já ser
+        outro commit, se alguém juntou outra coisa entretanto."""
         try:
-            self.repo.branch(branch).merge_into(self.repo.branch(into), message=message)
-            return True
+            return self.repo.branch(branch).merge_into(self.repo.branch(into), message=message)
         except BadRequestException as error:
             if _nothing_to_do(error):
-                return False
+                return None
             raise
 
     def delete_branch(self, name: str) -> None:
