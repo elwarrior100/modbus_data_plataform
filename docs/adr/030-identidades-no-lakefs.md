@@ -1,6 +1,6 @@
 # ADR-030: Identidades no lakeFS e o que os hooks podem garantir
 
-**Estado:** proposto (09-12), por decidir com o Stéphane (secção 5). Nasce da avaliação de 08-12 (achado C2).
+**Estado:** aceite a **A** (Stéphane, 10-12): deteção diária, sem identidades. Implementado no disco (secção 7).
 **Liga a:** ADR-008 (gates e imposição; "Limites do lakeFS open source"), ADR-027 (registo dos modelos), ADR-019
 (releases), `quality/hooks/`.
 
@@ -20,22 +20,52 @@ por fora do pipeline**, não quem tem a chave.
 - **Limite honesto:** tudo isto protege contra enganos. Quem tem a chave de administrador consegue escrever um card
   novo com o checksum de um modelo malicioso. Só uma identidade por componente fecha isso.
 
-## 3. Opções para as identidades
+## 3. Correção dos factos (10-12)
+A versão de 09-12 deste ADR dizia que o servidor ACL dava políticas **por prefixo** (`_lakefs_actions/*`, `ml/models/*`).
+**Não dá.** Segundo a documentação do lakeFS, o servidor ACL (em `contrib/auth/acl`, fora do núcleo desde a 1.0) tem só
+quatro níveis fixos: Read, Write, Super, Admin. Os três primeiros podem limitar-se a um **repositório**, o Admin é
+global. A própria documentação chama-lhe **implementação de referência, não adequada para produção**.
 
-| | O que é | Fecha o bypass? | Custo |
+**Quem tem hoje a chave de administrador** (verificado nos manifests a 10-12):
+- o writer (ingest), que escreve o bronze; o collector **não** a tem;
+- as tarefas do Airflow (silver, gold, release, ML);
+- na Oracle, no namespace ops: o silver-freshness, o pipeline-freshness e o ensaio de restauro (só leem);
+- a GC do lakeFS (lê e marca para apagar).
+
+## 4. Opções
+
+| | O que é | O que fecha | Custo e risco |
 |---|---|---|---|
-| **A** | Ficar como está (ADR-008) e documentar | não | 0 |
-| **B** | Servidor ACL do lakeFS (open source, um serviço à parte que o lakeFS consulta): utilizadores e grupos com políticas por repositório e por prefixo (`_lakefs_actions/*`, `ml/models/*`, `_releases/LATEST_STABLE`) | sim: o writer não pode escrever fora de `bronze/`; só o instalador escreve hooks; só um humano aprova modelos | ~50–100 MiB de RAM, mais uma base no Postgres; €0; mais uma peça a manter e a ensaiar no restauro |
-| **C** | lakeFS Cloud / Enterprise | sim | pago: **excluído** (custo zero) |
+| **A** | Aceitar o limite (ADR-008) e reforçar a **deteção** | nada se impede; um job diário compara os commits do `main` com o que os pipelines deviam ter feito e alarma se encontrar um commit com `gates_installer`, um `_lakefs_actions/` mudado ou um modelo/`LATEST_STABLE` mexido fora das tarefas | €0, ~1 dia; nada novo a manter |
+| **B** | Servidor ACL de referência, chaves por componente | os leitores (ops, ensaio, freshness) passam a **Read**; o writer e o Airflow ficam **Write** no repositório; só o instalador dos hooks e a GC ficam Admin/Super | ~50–100 MiB; uma peça "não para produção" no caminho de **todos** os pedidos ao lakeFS (se cair, para tudo); o restauro tem de a incluir. **Não impede o writer nem o Airflow de escreverem `_lakefs_actions/`**: com Write podem escrever qualquer caminho do repositório |
+| **C** | lakeFS Cloud/Enterprise (RBAC por prefixo) | tudo | pago: excluído |
 
-Com B, os hooks passam também a poder confiar no **committer** (cada componente com o seu utilizador) em vez do
-metadado `gates_installer`, que deixaria de existir.
+## 5. Recomendação
+**A.** O B troca uma fragilidade conhecida (a chave partilhada) por outra pior (uma peça de referência no caminho de
+todos os pedidos), e mesmo assim não fecha o bypass para quem escreve, que é onde está o risco. Com A, uma escrita
+fora do sítio não se impede, mas **vê-se no dia seguinte** com prova (o commit, o caminho, a hora) e o rollback do
+gold está medido em 0,33 s. Juntar a A: os leitores do namespace ops deixam de usar o lakeFS quando o mesmo dado
+existe no Postgres do BI (o `LATEST_STABLE` já está em `gold.release_status`).
 
-## 4. Recomendação
-**B, mas só depois da rotação de 1-1-2027 e com um ensaio no cluster local primeiro:** é a única forma grátis de
-dar uma chave a cada componente. Antes de decidir, confirmar no local (1) que o servidor ACL da versão do lakeFS que
-usamos (1.86) existe como imagem ou se tem de ser construída na nossa CI, (2) a memória real, e (3) que o restauro
-(ADR-028) o inclui.
+## 6. Decisão
+**A** (Stéphane, 10-12). O B volta a ser considerado só se o servidor ACL do lakeFS deixar de ser "de referência" ou
+ganhar permissões por caminho.
 
-## 5. Pergunta ao Stéphane
-A (aceitar o limite) ou B (servidor ACL, depois da rotação)?
+## 7. Implementação (10-12)
+- `pipelines/src/silver/audit.py`: para cada commit normal do `main` (os merges não trazem mudanças suas) das
+  últimas 26 h, cada caminho mudado tem de vir num commit com a marca de quem escreve ali:
+  `_lakefs_actions/` → `gates_installer`; `_releases/` (incluindo o `LATEST_STABLE`) → `release`;
+  `ml/models/` → `ml_task`; `ml/` → `ml_predictions`; `gold/` → `gold_version`; `silver/` → `bronze_files` (ou um
+  commit de retenção a apagar). O bronze e os `_gates/` não têm regra (o writer escreve o bronze; as atestações vêm
+  sempre no commit do pipeline). As reinstalações de hooks (o bypass) mostram-se sempre, mesmo legítimas.
+- `lake_housekeeping`, tarefa `audit_main` (03:30 UTC): escreve cada achado no log e **falha** se houver algum.
+- Limite honesto: quem tem a chave também consegue pôr a marca certa num commit. A auditoria apanha enganos e
+  escritas por fora do pipeline, não um atacante que conheça este ficheiro.
+- **Falta (plataforma):** um alarme OCI quando a tarefa falha. Hoje uma tarefa falhada só se vê no Airflow. Proposta:
+  a tarefa escreve o número de achados numa tabela do Postgres do BI e o `pipeline-freshness` publica-o (o mesmo
+  caminho dos alarmes de 09-12). Espera pelo commit da plataforma, que tem alterações de outra sessão por fechar.
+- Testes: 4 com um histórico falso e 1 contra o lakeFS real (`test_lakefs_integration`, por correr com o cluster).
+
+Fontes: [Access Control Lists](https://docs.lakefs.io/reference/security/access-control-lists.html),
+[ACL server implementation](https://docs.lakefs.io/security/ACL-server-implementation/),
+[Why moving ACLs out of core lakeFS](https://lakefs.io/blog/why-moving-acls-out-of-core-lakefs/).

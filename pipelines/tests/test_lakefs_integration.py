@@ -85,3 +85,15 @@ def test_main_is_never_touched(lake, week):
     t = new_target(lake, week, "main")
     run_hour(lake, HOURS[0], target=t)
     assert head(lake, "main") == main_before
+
+
+def test_the_audit_reads_the_real_log_and_diff(lake):
+    """ADR-030 (A): a auditoria vê, no lakeFS real, um commit que mexe no gold sem a marca do gold.run."""
+    from silver.audit import audit
+    since = time.time() - 5
+    target = f"silver-test-audit-{int(time.time() * 1000)}"
+    lake.ensure_branch(target, "main")
+    lake.upload(target, "gold/audit_test/dt=2026-11-03/data.parquet", b"nao sou gold")
+    assert lake.commit(target, "escrita fora do pipeline", {})
+    report = audit(lake, since, ref=target)
+    assert [(f.change, f.path) for f in report.findings] == [("added", "gold/audit_test/dt=2026-11-03/data.parquet")]

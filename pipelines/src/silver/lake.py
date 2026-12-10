@@ -153,6 +153,19 @@ class Lake:
             out.append((b.id, commit.id, float(commit.creation_date)))
         return out
 
+    def commits_since(self, ref: str, since: float, limit: int = 5000):
+        """Os commits de `ref` (incluindo os dos branches juntados) criados depois de `since`, do mais novo para trás.
+        Para a auditoria (silver/audit.py): id, data, metadados, pais e mensagem."""
+        for c in self.repo.ref(ref).log(max_amount=limit):
+            if float(c.creation_date) < since:
+                continue                        # o log vem por data, mas os commits de branches podem vir intercalados
+            yield {"id": c.id, "created": float(c.creation_date), "metadata": dict(c.metadata or {}),
+                   "parents": list(c.parents or []), "message": c.message}
+
+    def changed_paths(self, parent: str, commit: str) -> "list[tuple[str, str]]":
+        """(tipo, caminho) do que mudou de `parent` para `commit` (added/removed/changed)."""
+        return [(d.type, d.path) for d in self.repo.ref(parent).diff(other_ref=commit)]
+
     def history_ids(self, ref: str = "main", limit: int = 20000) -> set[str]:
         """Os commits que fazem parte da história de `ref` (inclui os dos branches já juntados)."""
         return {c.id for c in self.repo.ref(ref).log(max_amount=limit)}

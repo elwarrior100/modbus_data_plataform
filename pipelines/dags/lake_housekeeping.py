@@ -3,7 +3,9 @@
 - prune_branches: branches de trabalho velhos (juntados há > 7 dias, por juntar há > 30). Aplicada desde 2026-11-15
   (o relatório em simulação listou só branches `etl-*` já juntados); sem isto a GC do lakeFS não liberta a bronze.
 - expire_bronze: bronze crua com mais de 15 dias sai do main (decisão de 2026-11-14). Aplicada (`BRONZE_APPLY`).
-  A silver e as atestações dos gates ficam para sempre."""
+  A silver e as atestações dos gates ficam para sempre.
+- audit_main: os commits das últimas 26 h, cada caminho mudado com a marca de quem pode escrever ali (ADR-030, opção
+  A: sem identidades no lakeFS, deteta-se em vez de impedir). Falha a tarefa se houver uma escrita sem dono."""
 from datetime import datetime, timezone
 
 from airflow.sdk import DAG, task
@@ -67,6 +69,24 @@ with DAG("lake_housekeeping", start_date=datetime(2026, 11, 9, tzinfo=timezone.u
         return {"expired": report.expired, "objects": report.objects, "waiting": report.waiting, "kept": report.kept,
                 "merged": report.merged, "applied": SILVER_APPLY}
 
+    @task(executor_config=PROJECT_IMAGE)
+    def audit_main() -> dict:
+        import time
+        from airflow.exceptions import AirflowFailException
+        from silver.audit import audit
+        from silver.lake import Lake
+        report = audit(Lake.from_env(), time.time() - 26 * 3600)
+        for c in report.hooks_reinstalled:
+            print(f"AVISO: hooks reinstalados no commit {c[:12]} (gates_installer: confirmar que foi o install_hooks)")
+        for f in report.findings:
+            print(f"ESCRITA SEM DONO: {f.line()}")
+        print(f"auditoria: {report.commits} commits, {len(report.findings)} escritas sem dono, "
+              f"{len(report.hooks_reinstalled)} reinstalações de hooks")
+        if report.findings:
+            raise AirflowFailException(f"{len(report.findings)} escrita(s) no main sem a marca do dono (ADR-030)")
+        return {"commits": report.commits, "findings": 0, "hooks_reinstalled": report.hooks_reinstalled}
+
     prune_branches()
     expire_bronze()
     expire_silver()
+    audit_main()
