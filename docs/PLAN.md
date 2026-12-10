@@ -3,7 +3,7 @@
 > Regras de colaboração: ver [`../CLAUDE.md`](../CLAUDE.md) (desde 2026-10-24 o Claude escreve o código e
 > explica-o; o Stéphane revê). Este documento é a fonte de verdade do âmbito e da sequência.
 
-**Data:** 2026-08-25 · **Rev:** 4 (10-12: estado atualizado) · **Estado:** Fases 0–6 e 9 concluídas; 7 e 8 à espera
+**Data:** 2026-08-25 · **Rev:** 5 (10-12: estado e §13 atualizados) · **Estado:** Fases 0–6 e 9 concluídas; 7 e 8 à espera
 de medições (12-12 e ~05-01-2027); 10 (interface própria) em curso no repositório `industrial-ui` (ADR-029).
 Detalhe por fase na secção 8; o dia a dia em [`diario.md`](diario.md).
 **Host:** MacBook (12 cores, 36 GB RAM, ~690 GB livres)
@@ -577,14 +577,19 @@ O registo do dia a dia (o que se fez, medições, incidentes) está em [`docs/di
 objetivos, as fases e os seus DoD. O estado de cada fase está no seu cabeçalho (secção 8) e o de cada decisão no
 [índice dos ADRs](adr/README.md).
 
-A seguir (09-12):
-1. A avaliação de 08-12 (relatório nas notas da sessão; achados C1–C2, I1–I10, M1–M11): correções no disco, por rever.
-2. Rotação do repositório lakeFS (ADR-021) antes de 1-1-2027: script, variável única (`lake.env`) e teste do CI feitos
-   e ensaiados no cluster local a 09-12 (ADR-021 §7–8, por rever). Falta: aplicar os 3 diffs pendentes (ingest.yaml,
-   values.yaml do Airflow, restore-from-oracle.sh), promover para a Oracle, a chave de leitura do `lake-2027` em
-   dezembro e a rotação a 1-1-2027 (runbook da plataforma).
-3. Esperas: semana de memória do Superset (até 12-12, fecha a Fase 7); validação do ML ao vivo (até ~05-01-2027, fecha
+A seguir (atualizado a 10-12, avaliação independente "10-12b"):
+1. As avaliações de 08-12 e 10-12: corrigidas no `b52f4df` (exceto o que precisa de decisão ou de infraestrutura). A de
+   10-12b (relatório nas notas da sessão): correções no disco, por rever — compare-and-set do `LATEST_STABLE` (M4),
+   `python -m ml.registry seal` para os modelos sem sha256, verificação do índice dos ADRs nos testes, README honesto
+   sobre o G1 (o bronze não tem hook), e a `industrial-ui` a ler o modbus real (ver o README dela).
+2. **Por implantar:** o `b52f4df` (ADR-031, a reparação do bronze atrasado; o registo do ML só trata "não existe" como
+   "sem modelo") não está em produção. A plataforma ainda fixa as DAGs e a imagem no `84a1d6d`
+   (`platform/airflow/values.yaml`: `tracking_ref` e `MODBUS_PIPELINES_IMAGE`). Promover depois de o Stéphane rever.
+3. Rotação do repositório lakeFS (ADR-021) antes de 1-1-2027: o script, o `lake.env` e as variáveis por ConfigMap já
+   estão na plataforma (`84adb0c`) e na Oracle (`a71f292`). Falta: o ensaio completo cronometrado com o runbook exato,
+   a chave de leitura do `lake-2027` em dezembro e a rotação a 1-1-2027 (runbook da plataforma).
+4. Esperas: semana de memória do Superset (até 12-12, fecha a Fase 7); validação do ML ao vivo (até ~05-01-2027, fecha
    a Fase 8).
-4. Decisões pendentes do Stéphane: ADR-030 (identidades no lakeFS) e ADR-031 (bronze atrasado reparado sozinho pelo
-   `silver_hourly`; o gold já publicado não muda, fica um aviso). A interface própria (ADR-029) já está decidida e em curso.
-5. No fim: revisão de código e atualização do livro.
+5. Decisões pendentes do Stéphane: ADR-030 (identidades no lakeFS: A ou B). O ADR-031 foi aceite a 10-12 e a
+   interface própria (ADR-029) está decidida e em curso.
+6. No fim: revisão de código e atualização do livro.

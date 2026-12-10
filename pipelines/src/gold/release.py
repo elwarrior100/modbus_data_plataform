@@ -145,14 +145,21 @@ def _same_gold(manifest: dict, att: dict) -> bool:
     return {p: t["checksum"] for p, t in manifest.get("tables", {}).items()} == att["files"]
 
 
-def _merge_one_file(lake, target: str, branch: str, path: str, data: bytes, message: str, metadata: dict) -> str:
+def _merge_one_file(lake, target: str, branch: str, path: str, data: bytes, message: str, metadata: dict,
+                    check=None) -> str:
     """Escreve um ficheiro num branch novo, faz commit e merge para o destino; devolve o commit que o merge criou (M6).
     `resolve(target)` depois do merge podia já ser outro commit (o writer do bronze junta de 15 em 15 min) e a tag
     ficava num commit que não é o da release. O lakeFS em memória dos testes não devolve o commit (`merge` dá um
-    bool): aí, e se não havia nada para juntar (o ficheiro já estava igual no destino), lê-se o destino."""
+    bool): aí, e se não havia nada para juntar (o ficheiro já estava igual no destino), lê-se o destino.
+
+    `check(branch)`: corre logo depois de criar o branch, antes de escrever; se levantar, nada se junta. Lê o estado
+    de que o branch partiu, que é a base do merge: se o mesmo ficheiro mudar no destino entretanto, o merge do lakeFS
+    dá conflito em vez de o pisar. Juntos, fazem um compare-and-set (o ponteiro, M4 da avaliação de 10-12)."""
     lake.ensure_branch(branch, target)
     merged = None
     try:
+        if check is not None:
+            check(branch)
         lake.upload(branch, path, data)
         lake.commit(branch, message, metadata)
         merge_commit = getattr(lake, "merge_commit", None)
@@ -165,12 +172,21 @@ def _merge_one_file(lake, target: str, branch: str, path: str, data: bytes, mess
     return merged or lake.resolve(target)
 
 
-def point(lake, tag: str, *, target: str = "main", reason: str = "", freeze: bool | None = None) -> float:
+class PointerChanged(ReleaseError):
+    """O `LATEST_STABLE` já não é o que quem chamou viu (um rollback ou um `point` entrou pelo meio): não se escreve."""
+
+
+def point(lake, tag: str, *, target: str = "main", reason: str = "", freeze: bool | None = None,
+          expect: dict | None = None) -> float:
     """Aponta o `LATEST_STABLE` para `tag`. Devolve os segundos que levou (o rollback do DoD tem de ser < 1 min).
     O hook release_pointer_pre_merge recusa uma release que não existe ou cujo G3 falhou.
 
     `freeze`: True congela o ponteiro (o rollback), False descongela, None mantém o estado que tinha. O campo `frozen`
-    é extra: o hook só lê `release`, e um ponteiro antigo sem o campo é um ponteiro não congelado."""
+    é extra: o hook só lê `release`, e um ponteiro antigo sem o campo é um ponteiro não congelado.
+
+    `expect` ({"release": …, "frozen": …}): só escreve se o ponteiro ainda for este (compare-and-set). A release diária
+    usa-o: sem isto, um rollback entre a leitura do `frozen` e a escrita era desfeito, e a release nova ficava no
+    ponteiro e congelada (M4 da avaliação de 10-12). Levanta `PointerChanged` se mudou."""
     started = time.monotonic()
     if tag not in dict(releases(lake)):
         raise ReleaseError(f"a release {tag} não existe")
@@ -182,9 +198,18 @@ def point(lake, tag: str, *, target: str = "main", reason: str = "", freeze: boo
     if is_frozen:
         content["frozen"] = True
     body = json.dumps(content, ensure_ascii=False, sort_keys=True).encode()
+
+    def unchanged(branch: str) -> None:
+        if expect is None:
+            return
+        now = pointer(lake, branch) or {}
+        seen = {"release": now.get("release"), "frozen": bool(now.get("frozen", False))}
+        if seen != {"release": expect.get("release"), "frozen": bool(expect.get("frozen", False))}:
+            raise PointerChanged(f"o LATEST_STABLE mudou entretanto ({expect} -> {seen}): não se escreve {tag}")
+
     _merge_one_file(lake, target, f"pointer-{int(time.time() * 1000)}", POINTER, body,
                     f"LATEST_STABLE -> {tag}{' (congelado)' if is_frozen else ''}",
-                    {"release": tag, "reason": reason or "-", "frozen": str(is_frozen).lower()})
+                    {"release": tag, "reason": reason or "-", "frozen": str(is_frozen).lower()}, check=unchanged)
     seconds = time.monotonic() - started       # o rollback mede-se até aqui: o catálogo é à parte e melhor esforço
     from .openmetadata import publish_release
     publish_release(tag, dict(lake.tags(PREFIX))[tag])      # a propriedade `release` das tabelas no OpenMetadata
@@ -251,13 +276,18 @@ def _advance(lake, target: str, tag: str, day: date, g3: str, move_pointer: bool
     """Avança o ponteiro para `tag` se deve. (moveu, ficou retido pelo congelamento)."""
     if not move_pointer or g3 != "pass" or current(lake, target) == tag or _newer_pointer(lake, target, tag):
         return False, False
-    if frozen(lake, target):
-        p = pointer(lake, target) or {}
+    p = pointer(lake, target) or {}
+    if p.get("frozen", False):
         log.warning("LATEST_STABLE congelado em %s (%s, %s): a release %s existe, mas o ponteiro NÃO avança. "
                     "Para retomar: python -m gold.release point --unfreeze  (ou point %s --unfreeze)",
                     p.get("release"), p.get("reason", "-"), p.get("set_at", "-"), tag, tag)
         return False, True
-    point(lake, tag, target=target, reason=f"release diária de {day}")
+    try:   # só avança se o ponteiro ainda for o que se acabou de ler (um rollback pode entrar pelo meio: M4)
+        point(lake, tag, target=target, reason=f"release diária de {day}", freeze=False,
+              expect={"release": p.get("release"), "frozen": False})
+    except PointerChanged as error:
+        log.warning("%s; a release %s existe, o ponteiro fica como alguém o deixou", error, tag)
+        return False, True
     return True, False
 
 

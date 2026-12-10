@@ -17,6 +17,7 @@ enganos e escritas por fora do registo; não contra quem tenha a chave de admini
 import hashlib
 import io
 import json
+import os
 import sys
 from datetime import datetime, timezone
 
@@ -67,6 +68,35 @@ def approve(lake, task: str, version: str) -> None:
     lake.delete_branch(branch)
 
 
+def seal(lake, task: str) -> list[str]:
+    """Sela as versões publicadas antes de 09-12 (cards sem `model_sha256`): calcula o sha256 dos bytes que estão no
+    lakeFS e o checksum do lakeFS, e reescreve o card num branch (um commit, um merge; o hook ml_pre_merge confere que o
+    checksum bate). Devolve as versões seladas. Confia nos bytes de agora (é a 1.ª vez que se registam): correr antes de
+    tornar o sha256 obrigatório (ML_REQUIRE_SHA256=1). Idempotente: uma versão já selada não muda."""
+    todo = []
+    for version in versions(lake, task):
+        model_path, card_path = _paths(task, version)
+        card = json.loads(lake.read("main", card_path))
+        if not card.get("model_sha256") or not card.get("model_checksum"):
+            todo.append((version, model_path, card_path, card))
+    if not todo:
+        return []
+    branch = f"ml-seal-{task.lower()}-{int(datetime.now(timezone.utc).timestamp())}"
+    lake.ensure_branch(branch, "main")
+    try:
+        for version, model_path, card_path, card in todo:
+            card = {**card, "model_sha256": hashlib.sha256(lake.read(branch, model_path)).hexdigest(),
+                    "model_checksum": lake.checksum(branch, model_path),
+                    "sealed_at": datetime.now(timezone.utc).isoformat()}
+            lake.upload(branch, card_path, json.dumps(card, ensure_ascii=False, indent=1, default=str).encode())
+        sealed = [v for v, *_ in todo]
+        lake.commit(branch, f"ml: selar {task} {', '.join(sealed)}", {"ml_task": task, "ml_sealed": ",".join(sealed)})
+        lake.merge(branch, "main", f"ml: selar {task} {', '.join(sealed)}")
+    finally:
+        lake.delete_branch(branch)
+    return sealed
+
+
 def approved(lake, task: str, ref: str = "main") -> str | None:
     from silver.lake import MISSING
     try:
@@ -90,9 +120,13 @@ def load(lake, task: str, ref: str = "main") -> tuple[dict, dict] | None:
     data = lake.read(ref, model_path)
     expected = card.get("model_sha256")
     if expected is None:
-        # modelos publicados antes de 09-12 não têm o sha256: carregam com aviso; publicar de novo para os selar
+        # modelos publicados antes de 09-12 não têm o sha256: carregam com aviso, salvo com ML_REQUIRE_SHA256=1 (a ligar
+        # depois de `python -m ml.registry seal`; decisão do Stéphane)
+        if os.environ.get("ML_REQUIRE_SHA256") == "1":
+            raise RuntimeError(f"{task} {version} sem model_sha256 no card e ML_REQUIRE_SHA256=1: selar primeiro "
+                               "(python -m ml.registry seal)")
         print(f"AVISO: {task} {version} sem model_sha256 no card (publicado antes da verificação); "
-              "republicar e aprovar de novo", file=sys.stderr)
+              "selar com `python -m ml.registry seal`", file=sys.stderr)
     elif hashlib.sha256(data).hexdigest() != expected:
         raise RuntimeError(f"{task} {version}: o model.joblib não é o que o card descreve (sha256 diferente); "
                            "não se carrega")
@@ -106,8 +140,11 @@ if __name__ == "__main__":
     if cmd == "approve":
         approve(lake, rest[0], rest[1])
         print(f"{rest[0]}: aprovada {rest[1]}")
+    elif cmd == "seal":
+        for task in rest or ("T1", "T2"):          # as tarefas que a inferência carrega (ml/live.py)
+            print(task, "seladas:", seal(lake, task) or "nenhuma (já estavam)")
     elif cmd == "list":
         for task in rest or ("T1", "T2"):
             print(task, versions(lake, task), "aprovada:", approved(lake, task))
     else:
-        raise SystemExit("uso: python -m ml.registry approve <tarefa> <versão> | list [tarefas]")
+        raise SystemExit("uso: python -m ml.registry approve <tarefa> <versão> | list [tarefas] | seal [tarefas]")

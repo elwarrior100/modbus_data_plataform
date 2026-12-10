@@ -86,3 +86,12 @@ p95 < 5 s medida; a UI usa ≤ 256 MiB na Oracle e `node_mem_ws_pct` continua < 
 5,2 GiB (48 %). A interface com limite de 256 MiB cabe (+2,4 %). O pico do OpenMetadata na sua janela diária e a
 semana de memória do Superset (até 12-12) dizem a folga real; uma segunda aplicação do Stéphane cabe se for pequena
 (≤ 512 MiB), senão vai para a Micro grátis à parte (o "tesouro").
+
+## 9. Correções da avaliação de 10-12b (no disco do `industrial-ui`, por rever)
+O esqueleto só tinha sido provado em modo de demonstração; contra o modbus real falhava. Corrigido: a release lê-se de
+`gold.release_status` (não há `gold.latest_stable`); os sinais e os valores típicos são os do `register-map.md`
+(`vibration_rms`, `winding_temp`, `bearing_temp`…); o estado vem do enum `state` do equipamento (mostra avarias,
+manutenção e arranques), com "sem dados" se a recolha parar ou o gateway disser `Connected = 0`; os rácios de vários
+turnos são rácio das somas (§3, "testadas contra o Superset"); uma só consulta ao vivo a cada 2 s para todos os browsers;
+503 com a base em baixo. O contrato copiado fica fixado por `api/tests/test_contract.py`. **Por provar no cluster:** as
+consultas com o `ui_reader`, a latência p95 e a memória (DoD §6).

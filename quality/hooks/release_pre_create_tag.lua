@@ -4,7 +4,8 @@
 --   1. o manifest _releases/<tag>/manifest.json, com "release" igual ao nome da tag;
 --   2. para cada dia das tabelas do manifest, a atestação _gates/g3/dt=D.json, do G3 e sem "fail";
 --   3. cada ficheiro do manifest com o checksum que o G3 atestou e que está no commit.
--- A PROVAR num repositório descartável (lakeFS 1.86): os campos action.tag_id e action.commit_id deste evento.
+-- Provado no lakeFS real (1.86), num repositório descartável: pipelines/tests/test_gates_hook_gold.py
+-- (test_a_release_tag_needs_the_manifest_and_g3_and_cannot_be_deleted), que corre no job `integration` da CI.
 local lakefs = require("lakefs")
 local json = require("encoding/json")
 local strings = require("strings")

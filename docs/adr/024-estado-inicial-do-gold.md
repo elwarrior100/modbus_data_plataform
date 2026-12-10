@@ -1,6 +1,6 @@
 # ADR-024: estado inicial do gold e ordem dentro do segundo
 
-**Estado:** proposto (2026-11-25), no disco, por rever pelo Stéphane. Corrige o ADR-019 (K3, "estado inicial").
+**Estado:** implementado e em produção (09-12; proposto a 2026-11-25). Corrige o ADR-019 (K3, "estado inicial").
 
 **Atualização (09-12):** implementado; o código está no `main` e corre na Oracle (ver docs/diario.md, 30-11).
 

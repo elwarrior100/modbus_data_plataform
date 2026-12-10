@@ -1,6 +1,6 @@
 # ADR-018: precisão do relógio do equipamento e a regra G2-02
 
-**Estado:** proposto, código por rever (2026-11-21) · **Liga a:** ADR-007 (silver), ADR-008 (gates)
+**Estado:** implementado e em produção (09-12; proposto a 2026-11-21) · **Liga a:** ADR-007 (silver), ADR-008 (gates)
 
 **Atualização (09-12):** implementado; o código está no `main` e corre na Oracle (ver docs/diario.md, item da silver de 22-11).
 

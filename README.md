@@ -7,9 +7,12 @@ um portátil (local) e uma VM gratuita da Oracle Cloud (produção) — entregue
 [platform](https://github.com/elwarrior100/platform).
 
 A ideia central é **Write-Audit-Publish**: nada chega ao `main` do lake sem passar por um gate, e o que se publica
-para o negócio é uma *release* do gold com tag e manifest, com rollback em menos de um segundo.
+para o negócio é uma *release* do gold com tag e manifest, com rollback em menos de um segundo. O G2 (silver), o G3
+(gold), as releases e os modelos do ML são **impostos pelo lakeFS** (hooks); o G1 (bronze) é imposto só pelo writer.
+Os hooks protegem contra enganos e escritas por fora do pipeline, não contra quem tem a chave de administrador do
+lakeFS, que hoje todos os componentes usam ([ADR-030](docs/adr/030-identidades-no-lakefs.md), por decidir).
 
-## Estado (2026-12-08)
+## Estado (2026-12-10)
 
 | Fase | O quê | Estado |
 |---|---|---|
@@ -21,7 +24,7 @@ para o negócio é uma *release* do gold com tag e manifest, com rollback em men
 | 7 | Grafana *live* (p95 2,1 s na Oracle), dashboard de qualidade, Superset executivo (respondido sem SQL) | 🟡 falta a semana de memória (até 12-12) |
 | 8 | ML de séries temporais: T1 avaria em 6 h, T2 temperatura, T4 desgaste (batem o baseline); validação ao vivo | 🟡 ~1 mês a correr |
 | 9 | Hardening: backups, ensaios de restauro, reconstrução de raiz em 1 h 37 min (≤ 2 h, ensaiada no cluster local), este README | ✅ software e dados; ⬜ VM da Oracle nova não ensaiada (sairia do grátis), sem Loki |
-| 10 | Interface própria (em vez do Grafana) | ⬜ |
+| 10 | Interface própria (em vez do Grafana), no repositório `industrial-ui` (ADR-029) | 🟡 em curso: esqueleto e modo de demonstração; ainda não implantada |
 
 O plano completo, com o *Definition of Done* de cada fase, está em [docs/PLAN.md](docs/PLAN.md); cada escolha
 técnica com alternativas reais tem um ADR em [docs/adr/](docs/adr/).
@@ -64,8 +67,9 @@ flowchart LR
   com a release e a cópia para o Postgres), a inferência do ML (`ml_hourly`, :40) e a sincronização do catálogo
   (`catalog_sync`, 03:05).
 - **Gates:** G1 no writer (lote a lote), G2 na silver (completude, validade, frescura, sensores parados), G3 no gold
-  (reconciliação com a silver, KPIs plausíveis, deriva). Os hooks do lakeFS recusam qualquer merge sem a atestação
-  do gate correspondente ([docs/gates-contract.md](docs/gates-contract.md)).
+  (reconciliação com a silver, KPIs plausíveis, deriva). Os hooks do lakeFS recusam qualquer merge de silver ou de gold
+  sem a atestação do gate correspondente ([docs/gates-contract.md](docs/gates-contract.md)); o bronze não tem hook
+  (o G1 corre no writer antes do merge, e nada no lakeFS o impõe).
 - **Custo zero:** tudo cabe no *Always Free* da Oracle (2 OCPU, 12 GB); um corta-custos desliga a VM a €1 no mês.
 
 ## Estrutura do repositório
@@ -121,7 +125,7 @@ Precisa do cluster local da plataforma a correr (README da plataforma, "Bootstra
    O resultado aparece no dashboard de qualidade do Grafana e no OpenMetadata (histórico do G2-01).
 7. **Rollback de uma release** (o `LATEST_STABLE` volta à release anterior aprovada; o Superset muda no mesmo instante):
    ```bash
-   cd pipelines/src && python -m gold.release rollback     # com as variáveis LAKEFS_* do cluster
+   cd pipelines && uv run python -m gold.release rollback     # com as variáveis LAKEFS_* do cluster
    ```
 
 ## Desenvolvimento
@@ -133,7 +137,8 @@ cd ot/gateway && uv run pytest -q
 cd ingest && uv run pytest -q
 cd pipelines && uv run pytest -q        # os testes que precisam de um lakeFS real saltam sem credenciais
 ```
-A CI corre os quatro em cada push e, no `main`, constrói e analisa (Trivy) as imagens.
+A CI corre os quatro em cada push para o `main` e o `test` e em cada pull request (mais o job `integration`, com um
+lakeFS, um SeaweedFS e um TimescaleDB de verdade); no `main` constrói e analisa (Trivy) as imagens.
 
 ## Onde ler mais
 

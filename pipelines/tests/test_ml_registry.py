@@ -67,3 +67,34 @@ def test_the_commit_comes_from_the_tag_even_with_a_digest(monkeypatch):
     from ml import tracking
     monkeypatch.setenv("MODBUS_PIPELINES_IMAGE", "ghcr.io/x/modbus-pipelines:abc123@sha256:" + "f" * 64)
     assert tracking.code_commit() == "abc123"
+
+
+def _legacy(lake, version):
+    """Um card como os publicados antes de 09-12: sem model_sha256 nem model_checksum."""
+    path = f"ml/models/T1/{version}/card.json"
+    card = json.loads(lake.read("main", path))
+    card.pop("model_sha256"), card.pop("model_checksum")
+    lake.upload("main", path, json.dumps(card).encode())
+    lake.commit("main", "card antigo", {})
+
+
+def test_seal_records_the_hashes_of_legacy_cards_once():
+    lake, version = published()
+    _legacy(lake, version)
+    assert registry.seal(lake, "T1") == [version]
+    card = json.loads(lake.read("main", f"ml/models/T1/{version}/card.json"))
+    model = f"ml/models/T1/{version}/model.joblib"
+    import hashlib
+    assert card["model_sha256"] == hashlib.sha256(lake.read("main", model)).hexdigest()
+    assert card["model_checksum"] == lake.checksum("main", model)                 # o que o hook ml_pre_merge confere
+    assert registry.load(lake, "T1")[0] == {"modelo": [1, 2, 3]}
+    assert registry.seal(lake, "T1") == []                                         # idempotente
+    assert set(lake.branches) == {"main"}
+
+
+def test_with_the_hash_required_a_legacy_card_does_not_load(monkeypatch):
+    lake, version = published()
+    _legacy(lake, version)
+    monkeypatch.setenv("ML_REQUIRE_SHA256", "1")
+    with pytest.raises(RuntimeError, match="selar"):
+        registry.load(lake, "T1")

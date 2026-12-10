@@ -1,6 +1,6 @@
 # ADR-027: ML de séries temporais (Fase 8)
 
-**Estado:** proposto (2026-12-03). O Stéphane aceitou as recomendações das quatro escolhas (secção 3) ao ver o plano em
+**Estado:** aceite e em produção (passos 1–9; o passo 10, validação ao vivo, a correr). Proposto a 2026-12-03: o Stéphane aceitou as recomendações das quatro escolhas (secção 3) ao ver o plano em
 imagens; este ADR fixa-as por escrito, com as métricas declaradas ANTES de treinar (DoD da Fase 8). Por rever.
 **Liga a:** PLAN Fase 8 (DoD), ADR-019 (gold, releases, `LATEST_STABLE`), ADR-026 (memória da Oracle, P2a, Superset),
 o simulador (`ot/simulator`, cenários `drift`, `spike`, `noise_burst`, `sensor_stuck`).

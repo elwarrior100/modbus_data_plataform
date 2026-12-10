@@ -477,3 +477,11 @@ código e explica-o; ver CLAUDE.md.)*
     0 avisos em 45 dias com avarias); simulador ao vivo no mundo do treino (`VARIABLE=1`, `RANDOM_FAULTS`, trips 0,15,
     diário `/truth`); `ml_hourly` a correr no local; modelos aprovados no lake da Oracle; Superset com destino à Oracle.
     Validação ao vivo (passo 10) a acumular-se em `ml.validation` a partir daqui.
+41. 🟡 (2026-12-10) **Avaliação independente "10-12b"** (relatório nas notas da sessão) e correções no disco, por rever
+    (sem commit): compare-and-set do `LATEST_STABLE` na release diária (um rollback a meio já não é desfeito; M4 de
+    10-12), `python -m ml.registry seal` para selar os modelos publicados antes de 09-12 e `ML_REQUIRE_SHA256=1` para
+    tornar o sha256 obrigatório depois, teste que liga o índice dos ADRs aos cabeçalhos (ADR-018, 024 e 027 corrigidos),
+    README honesto sobre o G1 (o bronze não tem hook) e sobre a CI, PLAN §13 atualizado (o `b52f4df` ainda não está em
+    produção). Na `industrial-ui`: o modo real lia uma vista que não existe (`gold.latest_stable`), sinais com nomes
+    errados (`vibration`, `temperature`) e valores típicos inventados, o estado por um limiar de potência (nunca
+    mostrava avarias) e a disponibilidade como média de rácios; tudo corrigido, com testes do contrato.

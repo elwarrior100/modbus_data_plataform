@@ -264,3 +264,35 @@ def test_current_is_none_only_when_the_pointer_does_not_exist():
     assert rel.current(Raising(NotFoundException(404, "Not Found"))) is None
     with pytest.raises(ServerException):
         rel.current(Raising(ServerException(500, "not found in cache, 404 upstream")))   # o texto já não engana
+
+
+# --- M4 (avaliação de 10-12): o ponteiro avança por compare-and-set -----------------------------------------------------
+
+def test_a_rollback_in_the_middle_of_the_daily_release_wins(lake, caplog):
+    """A release diária lê o ponteiro (não congelado) e, antes de o escrever, entra um rollback. Antes, a release nova
+    ficava no ponteiro e congelada (o rollback desfeito). Agora o ponteiro fica onde o rollback o deixou."""
+    sat = rel.release_day(lake, SATURDAY, now=T1)
+    original = lake.ensure_branch
+    armed = [True]
+
+    def rollback_first(name, source="main"):
+        if armed[0] and name.startswith("pointer-"):
+            armed[0] = False
+            rel.point(lake, sat.tag, reason="rollback concorrente", freeze=True)   # o que um rollback escreve
+        return original(name, source)
+
+    lake.ensure_branch = rollback_first
+    with caplog.at_level("WARNING", logger="gold.release"):
+        sun = rel.release_day(lake, SUNDAY, now=T2)
+    assert sun.created and not sun.pointer_moved and sun.pointer_frozen
+    assert rel.current(lake) == sat.tag and rel.frozen(lake)
+    assert "mudou entretanto" in caplog.text
+
+
+def test_point_with_a_stale_expectation_writes_nothing(lake):
+    sat = rel.release_day(lake, SATURDAY, now=T1)
+    sun = rel.release_day(lake, SUNDAY, now=T2)
+    with pytest.raises(rel.PointerChanged):
+        rel.point(lake, sat.tag, expect={"release": sat.tag, "frozen": False})   # o ponteiro está em domingo
+    assert rel.current(lake) == sun.tag and not rel.frozen(lake)
+    assert not [b for b in lake.branch_names() if b.startswith("pointer-")]      # o branch de trabalho não fica
