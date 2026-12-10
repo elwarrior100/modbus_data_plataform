@@ -1,6 +1,12 @@
 # ADR-010: separar em repositório de plataforma (GitOps) + um repositório por projeto
 
 **Estado:** aceite e implementado (2026-11-14) · **Liga a:** ADR-005 (GitOps/Argo CD), docs/PLAN.md §9 (Oracle) e §12 (estrutura)
+
+**Correção (10-12, avaliação independente, achado I4):** a ResourceQuota por namespace e o pool partilhado do
+Airflow descritos abaixo **não foram implementados**. Hoje há um só projeto e os limites são por pod (pedidos e
+limites de memória em cada manifest); a quota e o pool passam a ser condição para aceitar um segundo projeto
+na Oracle (a `industrial-ui`, ADR-029, entra só com limites por pod: 256 MiB).
+
 👉 Imagem: `docs/img-26-plataforma-e-projetos.svg`
 
 ## Contexto

@@ -68,10 +68,11 @@ def approve(lake, task: str, version: str) -> None:
 
 
 def approved(lake, task: str, ref: str = "main") -> str | None:
+    from silver.lake import MISSING
     try:
         return lake.read(ref, f"{ROOT}/{task}/APPROVED").decode().strip() or None
-    except Exception:                                      # ainda não há aprovação: a inferência não corre
-        return None
+    except MISSING:                                        # ainda não há aprovação: a inferência não corre
+        return None                                        # (qualquer outro erro do lakeFS rebenta: não é "sem modelo")
 
 
 def load(lake, task: str, ref: str = "main") -> tuple[dict, dict] | None:
@@ -99,7 +100,7 @@ def load(lake, task: str, ref: str = "main") -> tuple[dict, dict] | None:
 
 
 if __name__ == "__main__":
-    from silver.lake import Lake
+    from silver.lake import MISSING, Lake
     cmd, *rest = sys.argv[1:]
     lake = Lake.from_env()
     if cmd == "approve":

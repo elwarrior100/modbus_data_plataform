@@ -6,6 +6,12 @@ uma silver parcial (aprendido na primeira corrida real: 42 132 linhas na silver 
 
 `catchup=True` + `max_active_runs` baixo = o Airflow recupera sozinho as horas em atraso (backfill),
 uma de cada vez. A lógica está toda em `silver.run.run_hour`, que é idempotente: repetir uma hora é seguro.
+
+Depois da hora nova, `repair_late_hours` (ADR-031) refaz até 3 horas das últimas 48 h cuja silver já existia quando
+chegou mais bronze (writer ou lakeFS parados à volta da hora certa). Vem DEPOIS, numa tarefa à parte, para nunca
+atrasar nem fazer falhar a hora corrente; corre mesmo que a hora nova tenha falhado (`all_done`).
+
+    bronze_to_silver  >>  repair_late_hours
 """
 from datetime import datetime, timedelta, timezone
 
@@ -49,4 +55,20 @@ with DAG(
         return {"hour": result.hour, "skipped": result.skipped, "g2": result.g2_status,
                 "bronze_rows": result.bronze_rows, "silver_rows": result.silver_rows}
 
-    bronze_to_silver()
+    @task(executor_config=PROJECT_IMAGE, trigger_rule="all_done")
+    def repair_late_hours(logical_date=None) -> dict:
+        """Horas atrasadas (ADR-031). Uma recusa do G2 numa reparação falha esta tarefa (sem retries, como na hora
+        normal) depois de tentar as outras; o gold já feito com a silver antiga não muda, fica só o aviso."""
+        from airflow.sdk.exceptions import AirflowFailException
+
+        from silver.lake import Lake
+        from silver.late import repair_late_hours as repair
+
+        closed_hour = logical_date.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+        report = repair(Lake.from_env(), closed_hour)       # a janela acaba na hora antes da que a 1.ª tarefa tratou
+        print(report)
+        if report.refused:                                   # uma recusa NESTA corrida (as antigas não se repetem)
+            raise AirflowFailException(f"reparação recusada pelo G2: {report.refused} (o resto: {report.as_dict()})")
+        return report.as_dict()
+
+    bronze_to_silver() >> repair_late_hours()

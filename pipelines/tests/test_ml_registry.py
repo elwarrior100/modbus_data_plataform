@@ -44,3 +44,26 @@ def test_a_legacy_card_without_the_hash_loads_with_a_warning(capsys):
     lake.upload("main", path, json.dumps(card).encode())
     assert registry.load(lake, "T1")[0] == {"modelo": [1, 2, 3]}
     assert "sem model_sha256" in capsys.readouterr().err
+
+
+def test_approved_only_hides_a_missing_file_not_other_lakefs_errors():
+    from ml import registry
+
+    class Broken:
+        def read(self, ref, path):
+            raise ConnectionError("lakeFS em baixo")
+
+    class Empty:
+        def read(self, ref, path):
+            raise KeyError(path)
+
+    assert registry.approved(Empty(), "t1") is None
+    import pytest
+    with pytest.raises(ConnectionError):
+        registry.approved(Broken(), "t1")
+
+
+def test_the_commit_comes_from_the_tag_even_with_a_digest(monkeypatch):
+    from ml import tracking
+    monkeypatch.setenv("MODBUS_PIPELINES_IMAGE", "ghcr.io/x/modbus-pipelines:abc123@sha256:" + "f" * 64)
+    assert tracking.code_commit() == "abc123"

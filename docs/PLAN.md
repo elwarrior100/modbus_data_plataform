@@ -1,10 +1,11 @@
 # Plano — Plataforma de Dados Industrial (Modbus → OPC UA → Lakehouse → BI/ML)
 
-> Regras de colaboração: ver [`../CLAUDE.md`](../CLAUDE.md). O Claude **não escreve código**
-> neste projeto. Este documento é a fonte de verdade do âmbito e da sequência.
+> Regras de colaboração: ver [`../CLAUDE.md`](../CLAUDE.md) (desde 2026-10-24 o Claude escreve o código e
+> explica-o; o Stéphane revê). Este documento é a fonte de verdade do âmbito e da sequência.
 
-**Data:** 2026-08-25 · **Rev:** 3 (stack alinhada com os serviços do projeto do Gabriel:
-PostgreSQL, lakeFS, OpenMetadata, Airflow) · **Estado:** Fase 0 por iniciar
+**Data:** 2026-08-25 · **Rev:** 4 (10-12: estado atualizado) · **Estado:** Fases 0–6 e 9 concluídas; 7 e 8 à espera
+de medições (12-12 e ~05-01-2027); 10 (interface própria) em curso no repositório `industrial-ui` (ADR-029).
+Detalhe por fase na secção 8; o dia a dia em [`diario.md`](diario.md).
 **Host:** MacBook (12 cores, 36 GB RAM, ~690 GB livres)
 
 ---
@@ -395,7 +396,7 @@ ensaio, ADR-028 §9), sem passos manuais não documentados.
 
 ---
 
-### Fase 10 — Interface própria (pedido do Stéphane, 2026-12-05)  ⬜ depois da Fase 9
+### Fase 10 — Interface própria (pedido do Stéphane, 2026-12-05)  🟡 em curso (10-12: esqueleto no repositório `industrial-ui`, ADR-029 §8)
 Uma UI própria e bonita para o produto, em vez de o utilizador final ver o Grafana (e o Superset): o estado ao vivo
 dos ativos, os KPIs do gold, as previsões do ML (risco de avaria, temperatura) e a qualidade dos dados. A decidir num
 ADR antes de começar: stack, onde corre (memória da Oracle apertada), acesso pelo Tailscale, de onde lê (o `serving` e
@@ -584,5 +585,6 @@ A seguir (09-12):
    dezembro e a rotação a 1-1-2027 (runbook da plataforma).
 3. Esperas: semana de memória do Superset (até 12-12, fecha a Fase 7); validação do ML ao vivo (até ~05-01-2027, fecha
    a Fase 8).
-4. Decisões pendentes do Stéphane: ADR-029 (interface própria, Fase 10) e ADR-030 (identidades no lakeFS).
+4. Decisões pendentes do Stéphane: ADR-030 (identidades no lakeFS) e ADR-031 (bronze atrasado reparado sozinho pelo
+   `silver_hourly`; o gold já publicado não muda, fica um aviso). A interface própria (ADR-029) já está decidida e em curso.
 5. No fim: revisão de código e atualização do livro.

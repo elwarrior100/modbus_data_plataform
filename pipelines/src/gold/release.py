@@ -116,7 +116,7 @@ def frozen(lake, ref: str = "main") -> bool:
 
 def _code() -> dict:
     image = os.environ.get("MODBUS_PIPELINES_IMAGE", "")
-    return {"git_commit": image.rsplit(":", 1)[-1] if ":" in image else "desconhecido (fora do Airflow)",
+    return {"git_commit": image.split("@")[0].rsplit(":", 1)[-1] if ":" in image else "desconhecido (fora do Airflow)",
             "image": image or "desconhecida", "dag": "gold_daily", "gold_version": GOLD_VERSION}
 
 

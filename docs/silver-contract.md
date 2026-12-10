@@ -65,10 +65,25 @@ recebidas contra esperadas), trabalho do gate G2 (Fase 5).
 
 A partição da silver é a **mesma hora de receção (`ingest_ts`) do bronze, 1 para 1**. O plano
 previa partir por hora do evento e reprocessar partições antigas quando chegassem dados atrasados.
-Particionar pela receção dispensa isso: uma execução do Airflow para a hora H lê o bronze da hora
-H e **sobrescreve** a silver da hora H, sempre, sem olhar para outras horas. Os atrasos não exigem
-reprocessamento (ficam com o aviso `late`); quem agrega por hora do evento (o gold) lê um
+Particionar pela receção reduz isso: uma execução do Airflow para a hora H lê o bronze da hora H e
+**sobrescreve** a silver da hora H. Uma amostra cujo evento é antigo mas que chega agora cai na
+hora em que chegou (fica com o aviso `late`); quem agrega por hora do evento (o gold) lê um
 intervalo de partições.
+
+**Mas há um atraso que a partição por receção não resolve** (corrigido a 10-12, ADR-031): bronze
+da hora H que chega ao `main` **depois** de a silver de H ter sido escrita (writer ou lakeFS
+parados à volta da hora certa; o writer junta lotes até 15 min). Por isso a `silver_hourly` tem
+uma 2.ª tarefa, `repair_late_hours`, que em cada corrida, depois da hora nova:
+- procura nas 48 horas fechadas anteriores as que têm silver e cujo bronze no `main` tem ficheiros
+  que não estavam no `bronze_commit` da atestação G2 (ADR-019 D8);
+- refaz até **3** dessas horas (as mais antigas primeiro) com a mesma execução da §6 (G2
+  incluído); as restantes ficam para a corrida seguinte;
+- não toca no gold: um dia de gold já feito com a silver antiga (e a sua release, imutável) não
+  muda; fica o aviso `gold_days_from_old_silver` no commit da reparação e `GOLD DESATUALIZADO` no
+  log. Refazer o dia é uma decisão manual (ADR-031 §4).
+
+Só se repara sozinho quando o bronze **cresceu**; um ficheiro de bronze que mudou ou desapareceu
+fica num aviso, para uma pessoa ver.
 
 ## 6. Uma execução (uma hora)
 

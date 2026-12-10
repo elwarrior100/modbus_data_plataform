@@ -33,9 +33,11 @@ def partition(hour: datetime) -> tuple[str, str]:
     return hour.strftime("%Y-%m-%d"), hour.strftime("%H")
 
 
-def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_branch: bool = False) -> RunResult:
+def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_branch: bool = False,
+             metadata: dict[str, str] | None = None) -> RunResult:
     """Processa uma hora. Cada passo é idempotente: repetir a hora dá o mesmo resultado, e se algo falhar
-    a meio o `target` fica intacto (o que ficou por acabar fica no branch)."""
+    a meio o `target` fica intacto (o que ficou por acabar fica no branch). `metadata` junta-se aos metadados do commit
+    (a reparação de uma hora atrasada marca-se com `late_repair`, ADR-031)."""
     hook = hook or (lambda step: None)          # os testes usam-no para simular uma falha em qualquer passo
     dt, hh = partition(hour)
     # T1 (ADR-019, D8): fixa-se o commit do `target` ANTES de listar. O branch `main` avança enquanto lemos (o writer
@@ -74,7 +76,7 @@ def run_hour(lake, hour: datetime, *, target: str = "main", hook=None, keep_bran
 
     lake.commit(branch, f"silver: {dt} hora {hh}", {"bronze_files": str(len(bronze_files)), "bronze_rows": str(result.bronze_rows),
                                                   "silver_rows": str(result.silver_rows), "silver_version": VERSION,
-                                                  "bronze_commit": bronze_commit})
+                                                  "bronze_commit": bronze_commit, **(metadata or {})})
     hook("commit")
     stored = pq.ParquetFile(io.BytesIO(lake.read(branch, silver_path))).metadata.num_rows        # o que está no lakeFS é o que calculámos?
     if stored != result.bronze_rows:

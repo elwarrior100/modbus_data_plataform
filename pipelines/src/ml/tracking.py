@@ -33,7 +33,7 @@ def code_commit() -> str:
     alterações por commitar, porque então o commit sozinho não reproduz)."""
     image = os.environ.get("MODBUS_PIPELINES_IMAGE", "")
     if ":" in image:
-        return image.rsplit(":", 1)[-1]
+        return image.split("@")[0].rsplit(":", 1)[-1]
     here = Path(__file__).resolve().parent
     try:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True, check=True).stdout.strip()

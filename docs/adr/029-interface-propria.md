@@ -1,6 +1,6 @@
 # ADR-029: A interface própria (Fase 10)
 
-**Estado:** proposto (08-12), por decidir com o Stéphane (secção 7).
+**Estado:** aceite (10-12): respostas na secção 8.
 **Liga a:** PLAN Fase 10; ADR-026 (Superset e dashboard executivo), ADR-023 (Grafana live e qualidade), ADR-027 (ML:
 `ml.predictions`, `ml.validation`), ADR-014 (Tailscale), PLAN §9 (orçamento de memória da Oracle).
 
@@ -73,3 +73,16 @@ p95 < 5 s medida; a UI usa ≤ 256 MiB na Oracle e `node_mem_ws_pct` continua < 
 2. Se A: **Svelte** (mais simples, menos código) ou **React** (mais usado no mercado)?
 3. Para quem é a página inicial: **operador** (ao vivo primeiro) ou **gestor** (KPIs primeiro)?
 4. Estilo: escuro (como o Grafana/Superset hoje) ou claro? Alguma referência visual de que gostes?
+
+## 8. Respostas do Stéphane (10-12)
+1. Stack **A**: API FastAPI + página web, com gráficos ECharts e atualização ao vivo por SSE.
+2. Framework: **React**.
+3. Página inicial com **as duas visões**: operador (ao vivo) e gestor (KPIs), lado a lado ou em separadores.
+4. Estilo **claro e escuro, alternável**.
+5. **Num repositório separado** deste (como um projeto novo na plataforma, ADR-010), a ler o modbus só pelo Postgres
+   do BI (`ui_reader`) e pelo live, sem dependência do código.
+
+**Memória (medida na Oracle a 10-12, 19 h):** a VM usa 7,3 GiB dos ~10,6 GiB alocáveis (67 %); os pedidos somam
+5,2 GiB (48 %). A interface com limite de 256 MiB cabe (+2,4 %). O pico do OpenMetadata na sua janela diária e a
+semana de memória do Superset (até 12-12) dizem a folga real; uma segunda aplicação do Stéphane cabe se for pequena
+(≤ 512 MiB), senão vai para a Micro grátis à parte (o "tesouro").
