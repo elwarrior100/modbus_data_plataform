@@ -3,8 +3,8 @@
 > Regras de colaboração: ver [`../CLAUDE.md`](../CLAUDE.md) (desde 2026-10-24 o Claude escreve o código e
 > explica-o; o Stéphane revê). Este documento é a fonte de verdade do âmbito e da sequência.
 
-**Data:** 2026-08-25 · **Rev:** 5 (10-12: estado e §13 atualizados) · **Estado:** Fases 0–6 e 9 concluídas; 7 e 8 à espera
-de medições (12-12 e ~05-01-2027); 10 (interface própria) em curso no repositório `industrial-ui` (ADR-029).
+**Data:** 2026-08-25 · **Rev:** 5 (10-12: estado e §13 atualizados) · **Estado:** Fases 0–7 e 9 concluídas; a 8 à espera
+da validação ao vivo (~05-01-2027); 10 (interface própria) em curso no repositório `industrial-ui` (ADR-029).
 Detalhe por fase na secção 8; o dia a dia em [`diario.md`](diario.md).
 **Host:** MacBook (12 cores, 36 GB RAM, ~690 GB livres)
 
@@ -364,7 +364,7 @@ Agregados de negócio, dimensões, KPIs, mecanismo de release (tag lakeFS + mani
 **DoD:** existem ≥3 releases; um rollback é executado e demonstrado em <1 min; a partir do
 manifest consegue-se reconstruir que commit de bronze originou uma release.
 
-### Fase 7 — BI + dashboard live  🟡 tudo implantado (Grafana live, dashboard de qualidade, Superset na Oracle com HTTPS); DoD de negócio cumprido (08-12: consumo específico da bomba por turno, sem SQL — ADR-026 passo 10); latência medida na Oracle (08-12: dados p95 2,13 s, ecrã p95 3,13 s, < 5 s); falta só a semana de memória (ADR-026 passo 11)
+### Fase 7 — BI + dashboard live  ✅ concluída (2026-12-13: semana de memória com o Superset na Oracle — pico 69,9 % da RAM, média 47,9 %, swap máxima 168 MiB, abaixo dos 90 % e de 1 GiB do ADR-026 passo 11; DoD de negócio a 08-12; latência p95 2,13 s / ecrã 3,13 s)
 Sync gold→Postgres/Timescale a partir de `LATEST_STABLE`, Grafana operacional (latência
 ponta-a-ponta <5 s), Superset com camada semântica sobre gold, dashboard executivo de KPIs,
 dashboard de qualidade.

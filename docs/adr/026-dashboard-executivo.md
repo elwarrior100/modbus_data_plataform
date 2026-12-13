@@ -151,6 +151,7 @@ Job é um hook `PostSync` com `BeforeHookCreation`; objetos apagados do git não
    "Consumo específico (kWh/m³)", sem SQL. PUMP-01, 22-11 a 05-12: A 0,115, **B 0,116**, C 0,115 kWh/m³ (iguais,
    como esperado: o simulador não distingue turnos).
 11. **Semana P1** com um domingo: fecha se `node_mem_ws_pct` < 90 % e swap < 1 GiB; senão, Superset a pedido (P3).
+    ✅ (13-12) Semana de 05-12 a 12-12 na Oracle: memória máxima 69,9 % (média 47,9 %), swap máxima 168 MiB. Fica o P1 (Superset sempre ligado).
     Fecha a Fase 7.
 
 ## 8. Adenda (01-12): o Superset sem o chart Helm — aceite (S3)
