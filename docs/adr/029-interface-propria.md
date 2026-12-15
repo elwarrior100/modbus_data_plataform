@@ -95,3 +95,16 @@ manutenção e arranques), com "sem dados" se a recolha parar ou o gateway disse
 turnos são rácio das somas (§3, "testadas contra o Superset"); uma só consulta ao vivo a cada 2 s para todos os browsers;
 503 com a base em baixo. O contrato copiado fica fixado por `api/tests/test_contract.py`. **Por provar no cluster:** as
 consultas com o `ui_reader`, a latência p95 e a memória (DoD §6).
+
+## 10. Risco de avaria (pedido do Stéphane, 15-12)
+Um cartão por ativo, nas vistas Visão geral e Operação, com o que o ML da Fase 8 já escreve de hora a hora em
+`ml.predictions` (o `ui_reader` já lê o schema `ml`; nada muda no modbus nem na plataforma):
+- **T1 (avaria em breve):** o nível **baixo / médio / alto** pela distância ao limiar do alarme (`score ÷ threshold`:
+  ≥ 1 alto, ≥ 0,5 médio). **Nunca uma percentagem:** o score não está calibrado, "73 % de risco" seria enganador.
+  Tendência (última hora contra a média das 6 anteriores), as 24 h hora a hora com a linha do alarme, alarmes em 24 h.
+- **T2:** a temperatura prevista para a próxima hora (rolamento da bomba, enrolamento do motor).
+- **Sem previsão há mais de 3 h:** "sem previsão" (o `ml_hourly` não prevê com o ativo parado ou em falha).
+  **O chiller não tem modelo:** o cartão diz isso, em vez de inventar um risco.
+- O T4 (degradação lenta) e o T5 (saúde dos sensores) só existem no backtest; entram no cartão quando escreverem ao vivo.
+- A página diz "em validação ao vivo até janeiro" até a Fase 8 fechar (~05-01-2027).
+Código: `api/app/risk.py` (a regra, com testes), rota `/api/risk`, `web/src/components/RiskCard.tsx`.
