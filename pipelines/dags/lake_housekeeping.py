@@ -76,6 +76,10 @@ with DAG("lake_housekeeping", start_date=datetime(2026, 11, 9, tzinfo=timezone.u
         from silver.audit import audit
         from silver.lake import Lake
         report = audit(Lake.from_env(), time.time() - 26 * 3600)
+        import os
+        from silver.audit import record
+        if os.environ.get("SERVING_DATABASE_URL"):        # o alarme da plataforma lê esta linha (antes de falhar)
+            record(report, os.environ["SERVING_DATABASE_URL"], 26)
         for c in report.hooks_reinstalled:
             print(f"AVISO: hooks reinstalados no commit {c[:12]} (gates_installer: confirmar que foi o install_hooks)")
         for f in report.findings:

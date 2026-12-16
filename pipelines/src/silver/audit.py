@@ -79,3 +79,22 @@ def audit(lake, since: float, ref: str = "main") -> Report:
                 continue
             report.findings.append(Finding(c["id"], c["created"], path, change, who, c["message"]))
     return report
+
+
+def record(report: Report, dsn: str, since_hours: float, schema: str = "quality") -> None:
+    """Uma linha por auditoria em `quality.lake_audit` (Postgres do BI), ANTES de a tarefa falhar: o pipeline-freshness
+    da plataforma lê a última e publica `lake_audit_findings` e `lake_audit_age_hours`, com um alarme por email cada
+    (uma escrita sem dono; ou a auditoria parou de correr). A tabela é criada pelo bootstrap da plataforma, com a
+    leitura dada ao ops_monitor; aqui só se garante que existe (ambientes sem bootstrap, testes)."""
+    import json
+
+    import psycopg
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute(f"""CREATE TABLE IF NOT EXISTS {schema}.lake_audit (
+            audited_at TIMESTAMPTZ NOT NULL DEFAULT now(), since_hours DOUBLE PRECISION NOT NULL,
+            commits INTEGER NOT NULL, findings INTEGER NOT NULL, hooks_reinstalled INTEGER NOT NULL, detail JSONB NOT NULL)""")
+        db.execute(f"INSERT INTO {schema}.lake_audit (since_hours, commits, findings, hooks_reinstalled, detail) "
+                   "VALUES (%s, %s, %s, %s, %s)",
+                   (since_hours, report.commits, len(report.findings), len(report.hooks_reinstalled),
+                    json.dumps({"findings": [f.line() for f in report.findings][:50],
+                                "hooks_reinstalled": report.hooks_reinstalled})))

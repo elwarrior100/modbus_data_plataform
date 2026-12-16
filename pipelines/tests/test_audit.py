@@ -52,3 +52,25 @@ def test_the_hooks_bypass_is_always_shown_even_when_legitimate():
 def test_old_commits_are_left_out():
     r = audit(Log([commit("old", {}, [("changed", "gold/x")], created=10.0)]), since=50)
     assert r.commits == 0 and r.findings == []
+
+
+def test_the_audit_is_recorded_for_the_alarm():
+    """Precisa de um Postgres (SERVING_TEST_DSN), como os outros testes do quality."""
+    import os
+    import uuid
+    import pytest
+    dsn = os.environ.get("SERVING_TEST_DSN")
+    if not dsn:
+        pytest.skip("sem Postgres de teste (SERVING_TEST_DSN)")
+    import psycopg
+    from silver.audit import record
+    schema = "t" + uuid.uuid4().hex[:10] + "_quality"
+    r = audit(Log([commit("x", {}, [("changed", "gold/x")]), commit("h", {"gates_installer": "true"}, [])]), since=0)
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute(f"CREATE SCHEMA {schema}")
+        try:
+            record(r, dsn, 26, schema=schema)
+            row = db.execute(f"SELECT commits, findings, hooks_reinstalled, detail FROM {schema}.lake_audit").fetchone()
+            assert row[:3] == (2, 1, 1) and "gold/x" in row[3]["findings"][0]
+        finally:
+            db.execute(f"DROP SCHEMA {schema} CASCADE")
