@@ -45,7 +45,7 @@ def main() -> None:
         # caminho live (ADR-022): um vigia à parte instala-o e repõe-no se faltar; nunca impede o arranque
         start_keeper(args.database_url, every=float(env("LIVE_CHECK_S", "300")))
         try:
-            asyncio.run(Collector(args.opcua, spool).run())
+            asyncio.run(Collector(args.opcua, spool, snapshot_s=float(env("SNAPSHOT_S", "300")) or None).run())
         except KeyboardInterrupt:
             pass
     elif args.command == "write":

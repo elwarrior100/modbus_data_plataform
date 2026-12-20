@@ -87,10 +87,29 @@ class _Queue:
                 self._wake.set()
 
 
+# Os sinais publicados só quando mudam (o enum `state`, o `alarm` e o `Connected`): o último valor pode ter horas ou dias.
+# Uma hora sem nenhuma amostra deles fica sem estado conhecido no gold ("sem dados" o tempo todo) se a hora que trazia a
+# mudança não chegou à silver: foi o que aconteceu depois de uma paragem longa (17-12): a primeira hora, incompleta, foi
+# recusada pelo G2 e levou com ela a única amostra do estado; as horas seguintes ficaram "sem dados" e o ML sem previsões.
+FLAG_SUFFIXES = (".state", ".alarm", ".Connected")
+
+
+def snapshot_event(node_id: str, data_value: ua.DataValue, now: datetime, source: str = SOURCE) -> Event:
+    """Uma leitura do valor EM VIGOR, com o instante em que foi lida: "às 10:05:00 o estado era RUN" é uma observação
+    verdadeira. Não se usa o SourceTimestamp da leitura: esse é o da última mudança (horas atrás) e a amostra cairia numa
+    hora antiga do bronze, já fechada. As mudanças contam-se pelas transições (gold: lag), por isso repetir o mesmo valor
+    não cria avarias nem alarmes."""
+    value = ua.DataValue(data_value.Value, data_value.StatusCode, now, now)
+    return to_event(node_id, value, to_us(now), source)
+
+
 class Collector:
     def __init__(self, url: str, spool: Spool, *, source: str = SOURCE, period_ms: float = 500,
-                 heartbeat_s: float = 2.0, backoff_max_s: float = 30.0, clock=None):
+                 heartbeat_s: float = 2.0, backoff_max_s: float = 30.0, clock=None, snapshot_s: float | None = None):
         self.url, self.spool, self.source = url, spool, source
+        # snapshot_s: de quanto em quanto tempo (alinhado ao relógio: :00, :05, ...) se lê e grava o valor em vigor dos
+        # sinais de FLAG_SUFFIXES. Assim cada hora começa com o estado conhecido. None: desligado (os testes antigos).
+        self.snapshot_s = snapshot_s
         self.period_ms, self.heartbeat_s, self.backoff_max_s = period_ms, heartbeat_s, backoff_max_s
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.connected = asyncio.Event()
@@ -132,6 +151,22 @@ class Collector:
             self.connected.set()
             log.info("ligado a %s: %d variáveis subscritas", self.url, len(variables))
             state = client.get_node(ua.NodeId(ua.ObjectIds.Server_ServerStatus_State))
+            flags = [v for v in variables if v.nodeid.to_string().endswith(FLAG_SUFFIXES)]
+            next_snapshot = self._now_s() if self.snapshot_s else None      # um logo ao ligar, depois alinhados
             while True:                      # batimento: se o servidor desaparecer, isto falha e reconectamos
+                if next_snapshot is not None and self._now_s() >= next_snapshot:
+                    await self._snapshot(client, flags)
+                    next_snapshot = (self._now_s() // self.snapshot_s + 1) * self.snapshot_s
                 await asyncio.sleep(self.heartbeat_s)
                 await state.read_value()
+
+    def _now_s(self) -> float:
+        return self.clock().timestamp()
+
+    async def _snapshot(self, client, flags) -> None:
+        if not flags:
+            return
+        values = await client.read_attributes(flags, ua.AttributeIds.Value)
+        now = self.clock()
+        for node, value in zip(flags, values):
+            self.queue.put(snapshot_event(node.nodeid.to_string(), value, now, self.source))

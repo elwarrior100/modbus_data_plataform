@@ -179,3 +179,28 @@ def test_queue_has_a_ceiling_and_keeps_what_it_holds():
     assert q.waiting == 3
     assert q.dropped == 2
     assert q._items == ["evento-0", "evento-1", "evento-2"]
+
+
+async def test_the_state_is_snapshotted_with_the_time_it_was_read(dsn):
+    """Paragem longa (17-12): o estado só muda raramente; sem uma amostra por hora, uma hora cuja mudança ficou na hora
+    recusada pelo G2 não tem estado. O snapshot lê o valor em vigor e grava-o com o instante da leitura."""
+    gateway = FakeGateway(free_port())
+    await gateway.start()
+    spool = Spool(dsn)
+    now = [datetime(2026, 12, 17, 21, 59, 59, tzinfo=timezone.utc)]
+    collector = Collector(f"opc.tcp://127.0.0.1:{gateway.port}/ot-gateway", spool, period_ms=50, heartbeat_s=0.2,
+                          backoff_max_s=1, snapshot_s=300, clock=lambda: now[0])
+    task = asyncio.create_task(collector.run())
+    try:
+        await gateway.write("state", 2, ua.VariantType.UInt16, seconds=1)          # mudou às 15:00:01 de 7-11
+        await collector.connected.wait()
+        state_at = lambda: [from_us(r[3]) for r in rows(spool) if r[0].endswith(".state") and r[1] == "2"]  # noqa: E731
+        await until(lambda: now[0] in state_at())                                  # o snapshot ao ligar, com a hora da leitura
+        now[0] = datetime(2026, 12, 17, 22, 0, 0, tzinfo=timezone.utc)              # a hora seguinte: novo snapshot às 22:00:00
+        await until(lambda: now[0] in state_at())
+        snap_times = {datetime(2026, 12, 17, 21, 59, 59, tzinfo=timezone.utc), now[0]}
+        assert not [r for r in rows(spool) if r[0].endswith("outlet_pressure") and from_us(r[3]) in snap_times]  # só as flags
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await gateway.stop()

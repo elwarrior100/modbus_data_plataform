@@ -37,3 +37,4 @@ dos ficheiros; ao criar ou mudar o estado de um ADR, atualizar esta tabela.
 | [029](029-interface-propria.md) | A interface própria (Fase 10) | aceite (10-12, §8): FastAPI + React, repositório industrial-ui |
 | [030](030-identidades-no-lakefs.md) | Identidades no lakeFS e o que os hooks podem garantir | aceite (A: deteção diária, `audit_main`) |
 | [031](031-bronze-atrasado.md) | bronze atrasado: a silver refaz sozinha as horas das últimas 48 h; o gold publicado não muda | aceite (G1: o gold publicado não muda) |
+| [032](032-estado-em-cada-hora.md) | O estado de cada ativo em cada hora: snapshot das flags no collector de 5 em 5 min | aceite (17-12) |
