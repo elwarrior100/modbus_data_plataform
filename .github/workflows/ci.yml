@@ -74,9 +74,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - {image: ingest, context: ingest}
-          - {image: ot-edge, context: ot}
-          - {image: pipelines, context: pipelines}
+          # smoke: o código importa-se dentro da imagem, com as dependências que ela leva (20-12: o asyncua 2.2.0 entrou
+          # na imagem do ingest sem passar pelo lock, a CI ficou verde e o collector não arrancou na Oracle)
+          - {image: ingest, context: ingest, smoke: "import ingest.main, ingest.collector, ingest.writer"}
+          - {image: ot-edge, context: ot, smoke: "import ot_gateway.main, ot_simulator.main"}
+          - {image: pipelines, context: pipelines, smoke: ""}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -95,6 +97,9 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/modbus-${{ matrix.image }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+      - name: smoke (the image's own code imports with the dependencies it ships)
+        if: matrix.smoke != ''
+        run: docker run --rm --entrypoint python ghcr.io/${{ github.repository_owner }}/modbus-${{ matrix.image }}:${{ github.sha }} -c "${{ matrix.smoke }}"
       - name: scan (fails on CRITICAL vulnerabilities that have a fix)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
