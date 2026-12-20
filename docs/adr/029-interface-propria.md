@@ -108,3 +108,13 @@ Um cartão por ativo, nas vistas Visão geral e Operação, com o que o ML da Fa
 - O T4 (degradação lenta) e o T5 (saúde dos sensores) só existem no backtest; entram no cartão quando escreverem ao vivo.
 - A página diz "em validação ao vivo até janeiro" até a Fase 8 fechar (~05-01-2027).
 Código: `api/app/risk.py` (a regra, com testes), rota `/api/risk`, `web/src/components/RiskCard.tsx`.
+
+## 11. DoD medido na Oracle (20-12)
+- **Latência ao vivo:** `tests/phase7/latency.py --via ui` (20 picos de 3 s na pressão da bomba, lidos pelo SSE da
+  página): mediana 2,96 s, **p95 3,29 s** (< 5 s), máx. 5,11 s; gravado em `quality.latency_runs` (via `ui`).
+- **Memória:** pod `ui` 57 MiB (limite 256 MiB); nó a 59 %.
+- **Corrigido pelo caminho:** a consulta ao vivo das flags (o último valor de sempre por `LATERAL`) chegou a 35 s e
+  estourou o `statement_timeout`; passou a ler os últimos 15 min (o collector grava-as de 5 em 5 min, ADR-032): 26 ms.
+  O ciclo do SSE passou a descontar o tempo da consulta (eventos de 2 em 2 s, eram de 3,5 em 3,5 s).
+- **Por fazer, do Stéphane, só na UI:** (a) ativo pior agora e porquê, (b) consumo específico da bomba por turno na
+  última semana (= Superset), (c) o modelo avisou antes da última avaria?; e o telemóvel. Depois disto, a Fase 10 fecha.

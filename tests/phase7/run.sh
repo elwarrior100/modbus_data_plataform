@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Mede a latência do caminho live (tests/phase7/latency.py) no cluster. Uso: tests/phase7/run.sh [--via sql] [--runs N]
+# Mede a latência do caminho live (tests/phase7/latency.py) no cluster. Uso: tests/phase7/run.sh [--via sql|ui] [--runs N]
+# (--via ui: a interface própria, por port-forward a svc/ui no namespace dashboard, porta 18083)
 # Por omissão o cluster local; com KUBECONFIG=~/.kube/oracle.yaml, a Oracle (20 spikes de 3 s na pressão da bomba).
 # No fim grava o resultado em quality.latency_runs (base serving), que o dashboard de qualidade mostra (ADR-023, condição
 # 7): pelo `kubectl exec … psql -U postgres`, como os scripts de bootstrap. O Grafana só lê essa tabela.
@@ -15,9 +16,11 @@ kubectl -n ot port-forward svc/ot-edge 18080:8080 >/dev/null 2>&1 &
 PF2=$!
 kubectl -n data port-forward svc/postgres 15432:5432 >/dev/null 2>&1 &
 PF3=$!
-trap 'kill $PF1 $PF2 $PF3 2>/dev/null' EXIT
+kubectl -n dashboard port-forward svc/ui 18083:8080 >/dev/null 2>&1 &
+PF4=$!
+trap 'kill $PF1 $PF2 $PF3 $PF4 2>/dev/null' EXIT
 for _ in $(seq 1 15); do nc -z 127.0.0.1 13000 2>/dev/null && nc -z 127.0.0.1 18080 2>/dev/null && nc -z 127.0.0.1 15432 2>/dev/null && break; sleep 1; done
-OUT="$(mktemp)"; trap 'kill $PF1 $PF2 $PF3 2>/dev/null; rm -f "$OUT"' EXIT
+OUT="$(mktemp)"; trap 'kill $PF1 $PF2 $PF3 $PF4 2>/dev/null; rm -f "$OUT"' EXIT
 (cd "$ROOT/ingest" && uv run python "$ROOT/tests/phase7/latency.py" "$@") | tee "$OUT"
 ENV_NAME="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
 {

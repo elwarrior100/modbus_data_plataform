@@ -12,13 +12,16 @@ O que se reporta:
   superior, nunca uma média otimista.
 
 Uso: tests/phase7/run.sh (abre os port-forwards e lê a password do Grafana sem a mostrar). Com --via sql pergunta
-diretamente ao Postgres (diagnóstico: separa o caminho até à hypertable do Grafana).
+diretamente ao Postgres (diagnóstico: separa o caminho até à hypertable do Grafana). Com --via ui segue o fluxo SSE da
+interface própria (`/api/live/stream` do industrial-ui, ADR-029 §6): a página desenha cada evento quando chega, por
+isso `ecrã` = `dados` (sem refresh a somar).
 """
 import argparse
 import base64
 import json
 import os
 import statistics
+import threading
 import time
 import urllib.request
 
@@ -55,6 +58,34 @@ def sql_values(args) -> list[float]:
         return [r[1] for r in db.execute(PANEL_SQL).fetchall()]
 
 
+class UiStream:
+    """Segue o SSE da UI numa thread e guarda os valores de ASSET/TAG vistos nos últimos eventos (o que a página mostra)."""
+
+    def __init__(self, url: str):
+        self.url, self.seen, self.lock, self.ready = url, [], threading.Lock(), threading.Event()
+        threading.Thread(target=self._follow, daemon=True).start()
+        if not self.ready.wait(30):                         # o 1.º pico não pode cair antes de a ligação abrir
+            raise TimeoutError(f"sem eventos de {url}/api/live/stream")
+
+    def _follow(self):
+        while True:
+            try:
+                with urllib.request.urlopen(f"{self.url}/api/live/stream", timeout=30) as r:
+                    for line in r:
+                        if line.startswith(b"data: "):
+                            msg = json.loads(line[6:])
+                            vals = [x["value"] for x in msg.get("live", []) if x["asset"] == ASSET and x["tag"] == TAG]
+                            with self.lock:
+                                self.seen = (self.seen + vals)[-20:]
+                            self.ready.set()
+            except OSError:
+                time.sleep(1)
+
+    def __call__(self, args) -> list[float]:
+        with self.lock:
+            return list(self.seen)
+
+
 def measure(args, i: int, read) -> float:
     mark = round(13.0 + i / 100, 2)
     t0 = time.monotonic()
@@ -71,12 +102,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--grafana", default="http://127.0.0.1:13000")
     p.add_argument("--simulator", default="http://127.0.0.1:18080")
-    p.add_argument("--via", choices=("grafana", "sql"), default="grafana")
+    p.add_argument("--via", choices=("grafana", "sql", "ui"), default="grafana")
+    p.add_argument("--ui", default="http://127.0.0.1:18083", help="a interface própria (com --via ui)")
     p.add_argument("--runs", type=int, default=20)
     p.add_argument("--timeout", type=float, default=30.0)
     p.add_argument("--gap", type=float, default=5.0, help="segundos entre medições (o spike dura 3 s)")
     args = p.parse_args()
-    read = grafana_values if args.via == "grafana" else sql_values
+    read = {"grafana": grafana_values, "sql": sql_values}.get(args.via) or UiStream(args.ui)
     data = []
     for i in range(args.runs):
         data.append(measure(args, i, read))
@@ -88,6 +120,8 @@ def main():
     if args.via == "grafana":
         report |= {"ecra_p95_s": round(q[18] + REFRESH_S, 2), "ecra_max_s": round(max(data) + REFRESH_S, 2),
                    "dod_menos_de_5s": q[18] + REFRESH_S < 5.0}
+    elif args.via == "ui":
+        report |= {"ecra_p95_s": round(q[18], 2), "ecra_max_s": round(max(data), 2), "dod_menos_de_5s": q[18] < 5.0}
     print(json.dumps(report, ensure_ascii=False))
 
 
