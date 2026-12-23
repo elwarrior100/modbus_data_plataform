@@ -26,8 +26,10 @@ A 5.ª e a 6.ª revisões críticas (77,75 e 79,6/100) apontaram quatro coisas:
    O `install-argocd.sh` cria o `bootstrap` antes da `root`, e o CI verifica essa ordem (lição da 6.ª revisão: num
    cluster novo, a `root` era recusada).
 5. **Isolamento por omissão:** nenhum pod arranca num namespace sem a etiqueta `platform/network-reviewed`
-   (ValidatingAdmissionPolicy). Os namespaces do Kubernetes ficam de fora. O `external-secrets` não tem política,
-   de propósito: precisa do OCI Vault e da identidade da VM. Fica escrito ao lado da etiqueta.
+   (ValidatingAdmissionPolicy). Os namespaces do Kubernetes ficam de fora. O `external-secrets` tem
+   `egress-allowlist` desde 2026-12-23 (ADR-034): antes não tinha política nenhuma; agora só alcança DNS,
+   metadata endpoint (identidade da VM), OCI APIs (OSN ranges) e a API do Kubernetes — o mínimo para
+   ler o OCI Vault e criar Secrets.
 6. **Ensaio de restauro diário do lake** (`ops/lake-restore-drill`, 04:15 UTC):
    - reconstrói o lakeFS a partir do dump e da cópia dos objetos, dentro de um pod descartável;
    - compara o MD5 de cada objeto do `main`;

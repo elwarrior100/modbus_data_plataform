@@ -29,6 +29,13 @@ local function check_model(task, version)
   if status ~= 200 then error("ML: " .. task .. " " .. version .. " sem card.json") end
   local card = json.unmarshal(content)
   if card.model_checksum == nil then error("ML: o card de " .. task .. " " .. version .. " não tem model_checksum") end
+  -- T2.1 (2026-12-23): exigir model_sha256 também — alinha o hook com o registry.py (fail-closed no load).
+  -- O hook não recalcula o SHA-256 (não lê o conteúdo); garante que o card O DECLARA. A verificação
+  -- de correção é do registry.load() em Python, que recalcula e compara antes de joblib.load().
+  if card.model_sha256 == nil then error("ML: o card de " .. task .. " " .. version .. " não tem model_sha256") end
+  if type(card.model_sha256) ~= "string" or #card.model_sha256 ~= 64 then
+    error("ML: model_sha256 inválido em " .. task .. " " .. version .. " (esperado 64 hex chars)")
+  end
   local stat_status, raw = lakefs.stat_object(repo, source, base .. "model.joblib")
   if stat_status ~= 200 then error("ML: " .. task .. " " .. version .. " sem model.joblib") end
   if json.unmarshal(raw).checksum ~= card.model_checksum then
