@@ -143,4 +143,24 @@ def evaluate(silver_file: str | Path, hour: datetime, catalog: list[Tag]) -> Rep
         if t.moves_with_run and t.asset not in rotated:
             continue                                   # o ativo esteve parado a hora toda
         f.append(Finding("G2-06", "warn", 0, 1, f"{t.tag} não mudou durante a hora (sensor parado?)", t.asset))
+
+    # G2-08 sensor preso com valor constante (INFO apenas — não afeta o status do gate).
+    # Deteta o caso que o G2-06 não apanha: tag COM linhas mas todas com o mesmo valor (min==max).
+    # É "info" e não "warn" porque alguns sinais legitimamente não variam numa hora (ex. temperatura
+    # exterior estável); servir de registo para análise, não de alarme. Trabalho futuro: afinar por tag
+    # para distinguir constante legítima de sensor preso e promover a "warn".
+    # Só considera tags moves_with_run em ativos que rodaram (outro sinal mexeu) com >6 linhas.
+    distinct_counts = {(r[0], r[1]): (r[2], r[3]) for r in con.execute(
+        "SELECT asset_id, tag_name, count(*) AS n, count(DISTINCT value_double) AS nd "
+        "FROM s WHERE value_double IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 6"
+    ).fetchall()}
+    for t in catalog:
+        if t.kind != "analog" or not t.moves_with_run or t.asset not in healthy or t.asset not in rotated:
+            continue
+        key = (t.asset, t.tag)
+        if key in distinct_counts:
+            n, nd = distinct_counts[key]
+            if nd <= 1:
+                f.append(Finding("G2-08", "info", nd, 2,
+                                 f"{t.tag}: {n} leituras todas com o mesmo valor (sensor preso?)", t.asset))
     return report
