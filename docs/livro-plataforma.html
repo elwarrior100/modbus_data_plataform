@@ -163,6 +163,13 @@ details > div { margin-top: 8px; padding: 10px 14px; background: var(--accent-so
     <li><a href="#orquestracao"><span class="n">19</span>Orquestração e governança</a></li>
     <li><a href="#plataforma-a-fundo"><span class="n">20</span>Plataforma e segurança a fundo</a></li>
     <li><a href="#roteiro"><span class="n">21</span>Roteiro para expert</a></li>
+    <li class="part">Parte VII · Da plataforma ao produto</li>
+    <li><a href="#multiprojeto"><span class="n">22</span>Uma plataforma, vários projetos</a></li>
+    <li><a href="#memoria"><span class="n">23</span>A memória como orçamento</a></li>
+    <li><a href="#servir"><span class="n">24</span>Servir dados a pessoas</a></li>
+    <li><a href="#reconstruir"><span class="n">25</span>Reconstruir do zero</a></li>
+    <li><a href="#devagar"><span class="n">26</span>O que parte devagar</a></li>
+    <li><a href="#cadeia"><span class="n">27</span>A cadeia de fornecimento</a></li>
     <li><a href="#glossario"><span class="n">G</span>Glossário</a></li>
   </ol>
   <div class="progress" aria-live="polite">
@@ -175,7 +182,7 @@ details > div { margin-top: 8px; padding: 10px 14px; background: var(--accent-so
 <div class="col">
 
 <header class="cover">
-  <div class="eyebrow">Livro de estudo · plataforma · atualizado 2026-11-14 (depois da crítica)</div>
+  <div class="eyebrow">Livro de estudo · plataforma · atualizado 2026-12-20 (Parte VII: Fases 6 a 10)</div>
   <h1>Livro da Plataforma de Dados</h1>
   <p>Como foi construída a plataforma que corre o projeto Modbus, explicada como se a fosses construir tu, do zero, e (na Parte VI) os fundamentos para seres expert em engenharia de dados em todos estes temas. Cada capítulo diz o objetivo, explica as peças, mostra um diagrama, conta como foi feito na realidade (incluindo o que correu mal) e termina com perguntas para verificares que percebeste.</p>
   <p>Repositórios: <a href="https://github.com/elwarrior100/platform">elwarrior100/platform</a> (a plataforma) e <a href="https://github.com/elwarrior100/modbus_data_plataform">elwarrior100/modbus_data_plataform</a> (o primeiro projeto).</p>
@@ -185,15 +192,16 @@ details > div { margin-top: 8px; padding: 10px 14px; background: var(--accent-so
 <section class="chapter" id="comecar">
   <div class="chapnum">Capítulo 0</div>
   <h2>Como estudar este livro</h2>
-  <p>Este livro é sobre a <strong>plataforma</strong>: as máquinas, o Kubernetes, o GitOps, os segredos, a rede, a infraestrutura como código e a entrega de software. O pipeline de dados em si (bronze, silver, gates G1/G2) só aparece onde toca na plataforma; está explicado nos guias das fases 3 a 5 do projeto.</p>
+  <p>Este livro é sobre a <strong>plataforma</strong>: as máquinas, o Kubernetes, o GitOps, os segredos, a rede, a infraestrutura como código e a entrega de software. O pipeline de dados em si (bronze, silver, gates G1/G2) só aparece onde toca na plataforma; está explicado nos guias das fases 3 a 10 do projeto.</p>
   <ol class="steps">
     <li><strong>Lê um capítulo de cada vez, por ordem.</strong> Cada um assume os anteriores.</li>
     <li><strong>Abre os ficheiros reais ao lado.</strong> Cada capítulo diz onde estão. Ler o código depois da explicação fixa muito melhor do que ler só o texto.</li>
-    <li><strong>Responde às perguntas antes de abrir a resposta.</strong> Em voz alta ou por escrito. Só marca "já sei responder" quando conseguires explicar sem espreitar.</li>
+    <li><strong>Responde às perguntas antes de abrir a resposta.</strong> Primeiro explica em voz alta ou por escrito; depois escolhe uma das opções. Se acertares, a pergunta fica marcada como "já sei responder" e abre-se a explicação completa; se errares, a opção fica riscada e tentas outra.</li>
     <li><strong>No fim, faz o exame (capítulo 15).</strong> São cenários: "o que acontece se…". Se acertares a maioria, sabes a arquitetura.</li>
     <li><strong>Depois, refaz um pedaço com as tuas mãos.</strong> O capítulo 14 é um runbook para montar um cluster do zero. Fazê-lo é a prova final de mestria.</li>
   </ol>
   <p>O progresso fica guardado neste browser (no índice, à esquerda). Não sai do teu computador.</p>
+  <p><b>Atualizado a 20-12:</b> a <b>Parte VII</b> (capítulos 22 a 27) conta o que a plataforma aprendeu entre 22-11 e 20-12, enquanto o projeto fazia as Fases 6 a 10: vários projetos no mesmo cluster, a memória como orçamento, servir dados a pessoas, o ensaio de reconstrução, o que parte devagar e a cadeia de fornecimento. O lado dos dados dessas fases (gold, BI, ML, a interface) está nos guias das fases, em <code>docs/guia-fase6.md</code> a <code>guia-fase10.md</code>.</p>
 </section>
 
 <!-- ============================================================ 1 -->
@@ -1100,6 +1108,27 @@ quality/  docs/  tests/
       Se o catálogo estiver em baixo, o silver não falha.</li>
     <li><b>Os testes dos gates</b> (<code>spike</code> → aviso, <code>comms_gap</code> → bloqueio) estão a correr no cluster local.</li>
   </ul>
+  <h3>22-11: a GC que não aguentou os branches, e a produção em dia</h3>
+  <ul>
+    <li><b>A primeira GC semanal falhou:</b> o lakeFS tinha <b>4 464 branches</b> (um por lote, guardados 7 dias) e demorou a listá-los; o cliente da GC desistiu pelo tempo de espera por omissão.
+      <ul>
+        <li><b>Correção na plataforma:</b> tempos de espera de 30 min na GC.</li>
+        <li><b>Correção no projeto:</b> o writer apaga o branch de cada lote logo a seguir ao merge, e os recusados ficam para análise.</li>
+        <li>A GC manual correu em 11 min e marcou só 2 objetos. O lake da Oracle é recente e o apagado fica 15 dias, por isso a GC só liberta espaço a sério a partir de dezembro.</li>
+        <li>A remoção revista apagou exatamente esses 2. A GC semanal passou a marcar e apagar sozinha.</li>
+      </ul></li>
+    <li><b>Lição:</b> o número de coisas também cresce, não só o tamanho. Um branch por minuto parecia inofensivo; ao fim de uma semana eram milhares, e foi a contagem, não o espaço, que partiu a GC.</li>
+    <li><b>O código revisto entrou em produção</b> (commit <code>82f3868</code>, aceite pelo Stéphane):
+      <ul>
+        <li>lotes de 5 minutos e silver à hora e 15;</li>
+        <li>o desempate do G2-02 (ADR-018);</li>
+        <li>o teto da fila do collector;</li>
+        <li>o OpenMetadata.</li>
+      </ul>
+      O primeiro silver na Oracle com o código novo deu <b>"pass" limpo</b>, sem o aviso falso do G2-02, e criou sozinho o catálogo, a linhagem e o histórico do G2 no OpenMetadata da Oracle.</li>
+    <li><b>Fase 5 com o DoD provado</b> no cluster local: o <code>spike</code> deu aviso e o merge passou; o <code>comms_gap</code> deu bloqueio e o merge foi recusado. Os dois ficaram com histórico no catálogo.</li>
+    <li><b>A seguir:</b> a Fase 6 (gold e releases), começando por um ADR com opções.</li>
+  </ul>
   <h3>O que não deu para corrigir, e porquê</h3>
   <ul>
     <li><strong>Chaves do lakeFS por aplicação.</strong> O lakeFS Community só admite um utilizador (o admin); mais utilizadores são da versão Enterprise. O servidor ACL open source é só uma referência "not fit for production". Ficou a proteção do <code>main</code> (só merges) e o limite está escrito no ADR-008.</li>
@@ -1479,6 +1508,187 @@ nc -z -w 3 github.com 443                       && echo aberto || echo recusado 
   </div>
 </section>
 
+<!-- ============================================================ 22 -->
+<section class="chapter" id="multiprojeto">
+  <div class="chapnum">Capítulo 22 · Parte VII · Da plataforma ao produto (22-11 a 20-12)</div>
+  <h2>Uma plataforma, vários projetos</h2>
+  <div class="goal"><b>Objetivo:</b> perceber porque é que separar plataforma e projetos (ADR-010) começou a pagar-se em dezembro, e que cuidados traz ter mais do que um projeto no mesmo cluster.</div>
+  <p>Até novembro, a plataforma tinha um só projeto, o <code>modbus</code>. Em dezembro entraram mais dois: a <b>interface própria</b> (<code>industrial-ui</code>, um repositório à parte, Fase 10) e uma aplicação pessoal de <b>despesas</b>. Nenhum deles obrigou a mudar a plataforma por dentro: cada um trouxe a sua pasta <code>projects/&lt;nome&gt;/</code>, o seu namespace, as suas regras de rede, os seus segredos no cofre e o seu <code>AppProject</code> do Argo CD. É exatamente a promessa do ADR-010, agora cumprida com casos reais.</p>
+  <h3>O que cada projeto novo precisou (e porquê)</h3>
+  <ul>
+    <li><b>Um namespace e uma rede fechada por omissão</b>: o <code>new-project.sh</code> cria-os, e acrescenta o namespace aos destinos permitidos do projeto do Argo CD. Sem isso, a aplicação de rede partilhada falhou com <i>"namespace dashboard is not permitted in project 'platform'"</i>.</li>
+    <li><b>Um papel só de leitura no Postgres</b>: a UI lê com o <code>ui_reader</code> (só <code>SELECT</code> no <code>gold</code>, <code>ml</code> e <code>live.readings</code>), criado pelo <code>bootstrap-postgres-serving.sh</code>. A UI nunca toca no lake.</li>
+    <li><b>Imagens privadas</b>: as despesas usam uma imagem privada no GHCR, por isso precisaram de um <code>imagePullSecret</code> vindo do cofre. Como o namespace <code>airflow</code> só pode ler segredos <code>airflow-*</code> (regra de admissão), as tarefas do Airflow desse projeto ganharam cópias com esse prefixo.</li>
+    <li><b>Segredos grandes</b>: o cofre da OCI aceita até 25 600 caracteres por segredo; a configuração das despesas foi partida em pedaços.</li>
+    <li><b>Um endereço HTTPS</b> pelo Tailscale Services (<code>svc:&lt;nome&gt;</code>), criado na consola do Tailscale.</li>
+  </ul>
+  <h3>O cuidado novo: a promoção leva tudo</h3>
+  <p>O <code>promote-oracle.sh</code> avança o branch <code>oracle</code> para o <code>main</code>. Com um projeto, "o <code>main</code>" era uma coisa só. Com três, uma promoção feita para a UI levou também dois commits das despesas que estavam no <code>main</code>. Não estragou nada (a CI estava verde), mas foi para a produção algo que ninguém tinha decidido promover nesse momento.</p>
+  <p><b>Regra prática:</b> antes de promover, <code>git log --oneline oracle..main</code>, e lê cada linha.</p>
+  <h3>Quando um projeto não cabe</h3>
+  <p>A VM grátis tem 2 OCPU e 12 GB, e estão todos usados pela <code>agente-01</code>. Um site público (o Tesouro) foi para uma VM <code>E2.1.Micro</code> grátis à parte, num compartimento com uma quota que só permite o que é grátis. Duas razões: não cabe na memória, e um site público não deve partilhar a máquina com a plataforma industrial (isolamento).</p>
+  <div class="quiz">
+    <h3>Perguntas do capítulo 22</h3>
+    <div class="q"><div class="qt"><input type="checkbox" id="q22-1"><label for="q22-1">O que é que um projeto novo precisa de trazer, e o que é que a plataforma já lhe dá?</label></div>
+      <details><summary>Ver resposta</summary><div>Traz a pasta <code>projects/&lt;nome&gt;</code> com os manifests, o namespace e a rede (via <code>new-project.sh</code>), os seus segredos no cofre, a imagem e o endereço no Tailscale. A plataforma dá o Argo CD (o ApplicationSet cria a aplicação sozinho), o Postgres, o Airflow, o cofre, as regras de admissão e a monitorização.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q22-2"><label for="q22-2">Porque é que uma promoção levou commits de outro projeto, e como o evitas?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque o branch <code>oracle</code> avança para o <code>main</code> inteiro, e o <code>main</code> é partilhado por todos os projetos. Evita-se lendo <code>git log oracle..main</code> antes de promover (e, se for preciso, promovendo até um commit específico).</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q22-3"><label for="q22-3">Porque é que o site público foi para outra VM, se havia memória para ele?</label></div>
+      <details><summary>Ver resposta</summary><div>Por isolamento: um site aberto à internet é uma superfície de ataque; na mesma máquina, um problema nele poderia chegar à plataforma industrial. E por folga: a memória da <code>agente-01</code> é o recurso mais apertado da produção.</div></details></div>
+  </div>
+</section>
+
+<!-- ============================================================ 23 -->
+<section class="chapter" id="memoria">
+  <div class="chapnum">Capítulo 23 · Parte VII · Da plataforma ao produto</div>
+  <h2>A memória como orçamento: medir, desligar a horas, ligar a pedido</h2>
+  <div class="goal"><b>Objetivo:</b> saber como se acrescentaram o Superset, o MLflow e a interface própria a uma VM que já estava a 74 %, sem a aumentar.</div>
+  <p>Em dezembro a VM da Oracle estava a ~74 % da memória, e queriam-se mais três serviços. A resposta fácil seria uma VM maior, mas isso sai do grátis. Em vez disso, usaram-se três ideias que servem para qualquer plataforma pequena.</p>
+  <h3>1. Medir antes de decidir, e medir o suficiente</h3>
+  <p>O Prometheus só guarda 2 dias, e o pior momento da semana é o domingo (GC + ensaio). Por isso o <code>node-health</code> passou a enviar para a OCI o <code>node_mem_ws_pct</code> (a memória em uso, em % do alocável) e a swap, com alarmes acima de 90 % e de 1 GiB. Com isso fez-se a <b>semana de memória</b> do Superset: pico <b>69,9 %</b>, média 47,9 %, swap máxima 168 MiB.</p>
+  <h3>2. O que é pesado e raro liga-se a horas</h3>
+  <p>O OpenMetadata e o OpenSearch gastam ~1,9 GiB, e o catálogo só é preciso de vez em quando. Um CronJob (<code>openmetadata-window</code>) sobe-os das 02:50 às 03:25 UTC e desce-os no resto do dia; a DAG <code>catalog_sync</code> às 03:05 reenvia tudo o que se passou. O Argo CD foi configurado para <b>ignorar as réplicas</b> desses dois (senão repunha-as). Fora da janela, o nó passou de <b>74 % para 49 %</b>.</p>
+  <h3>3. O que é só para ver liga-se a pedido</h3>
+  <p>O MLflow guarda tudo no Postgres e num bucket; a interface só serve para olhar. Ficou desligada, e <code>scripts/mlflow.sh up [horas]</code> liga-a com validade (um CronJob desliga-a quando passa). O mesmo padrão já existia no <code>om.sh</code>.</p>
+  <h3>E poupanças sem perder funções</h3>
+  <ul>
+    <li>Prometheus: deixou de guardar a cópia das métricas do API server que o kubelet também trazia (20 757 de 24 498 séries desse alvo).</li>
+    <li>OpenSearch: heap de 512 para 384 MB, provado com uma reindexação completa sem erros.</li>
+    <li>lakeFS: cache em disco de 1 GiB para 100 MiB, que lhe tirou ~96 MiB de contadores da memória (visto com <code>pprof</code>).</li>
+    <li>Superset sem o chart Helm (que traz Redis, Celery e vários workers): manifests nossos, um worker, pedido de 256 Mi medido.</li>
+  </ul>
+  <p><b>Resultado:</b> Superset, MLflow a pedido e a UI (57 MiB) entraram, e o nó ficou a ~59 %.</p>
+  <div class="quiz">
+    <h3>Perguntas do capítulo 23</h3>
+    <div class="q"><div class="qt"><input type="checkbox" id="q23-1"><label for="q23-1">Porque é que uma semana de medição precisou de uma métrica enviada para a OCI?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque o Prometheus só guarda 2 dias e o pior momento é o domingo; para ver uma semana inteira, os pontos tinham de ficar fora da VM. Sai também a vantagem de os alarmes funcionarem mesmo com a VM em apuros.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q23-2"><label for="q23-2">O que acontecia à janela do OpenMetadata se o Argo CD não ignorasse as réplicas?</label></div>
+      <details><summary>Ver resposta</summary><div>O Argo CD veria a diferença entre o git (1 réplica) e o cluster (0) e, com <code>selfHeal</code>, voltaria a ligá-los minutos depois de o CronJob os desligar. A janela não poupava nada.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q23-3"><label for="q23-3">Que três padrões usarias para pôr mais um serviço numa VM cheia sem a aumentar?</label></div>
+      <details><summary>Ver resposta</summary><div>Medir com tempo suficiente (incluindo o pior dia); ligar a horas o que é pesado e raro; ligar a pedido, com validade, o que é só para ver. E aparar o que ninguém usa antes de cortar funções.</div></details></div>
+  </div>
+</section>
+
+<!-- ============================================================ 24 -->
+<section class="chapter" id="servir">
+  <div class="chapnum">Capítulo 24 · Parte VII · Da plataforma ao produto</div>
+  <h2>Servir dados a pessoas: papéis, vistas e dashboards como código</h2>
+  <div class="goal"><b>Objetivo:</b> perceber como a plataforma dá acesso aos dados a ferramentas e pessoas sem dar acesso a mais do que é preciso, e sem nada feito à mão.</div>
+  <h3>Um papel por leitor</h3>
+  <p>A meio da Fase 7 descobriu-se que <b>qualquer papel do Postgres se podia ligar a qualquer base</b>, incluindo a <code>ingest</code> (a spool). É o comportamento por omissão do Postgres (o <code>CONNECT</code> é dado a PUBLIC). Todas as bases ficaram fechadas a PUBLIC, e cada leitor ganhou o seu papel:</p>
+  <div class="tablewrap"><table>
+    <tr><th>Papel</th><th>Lê</th><th>Quem o usa</th></tr>
+    <tr><td><code>grafana_live</code></td><td>só o esquema <code>live</code></td><td>Grafana, dashboard ao vivo</td></tr>
+    <tr><td><code>grafana_serving</code></td><td><code>quality</code> e o que os painéis precisam</td><td>Grafana, dashboard de qualidade</td></tr>
+    <tr><td><code>superset_reader</code></td><td><code>gold</code> e <code>ml</code></td><td>Superset</td></tr>
+    <tr><td><code>ui_reader</code></td><td><code>gold</code>, <code>ml</code>, <code>live.readings</code></td><td>a interface própria</td></tr>
+  </table></div>
+  <p>Cada um tem também um <code>statement_timeout</code>: uma consulta lenta é cortada em vez de pesar no Postgres de todos. Foi esse limite que mostrou, na Fase 10, uma consulta que tinha passado de 1,5 s para 35 s.</p>
+  <h3>Um gatilho que nunca pode falhar</h3>
+  <p>O caminho ao vivo é um <i>trigger</i> na spool que copia cada amostra para uma hypertable do TimescaleDB. A regra: <b>se o trigger tiver um problema, a amostra entra na spool na mesma</b>. A recolha é o que não se pode perder; o ecrã ao vivo pode falhar um momento.</p>
+  <h3>Dashboards como código</h3>
+  <p>Tudo o que se clica numa interface desaparece quando o cluster é refeito (Capítulo 25). Por isso:</p>
+  <ul>
+    <li><b>Grafana</b>: dashboards em JSON no git, carregados por ficheiro.</li>
+    <li><b>Superset</b>: um gerador constrói o dashboard no Superset local e exporta-o em YAML (uuids estáveis, password mascarada); um Job <b>PostSync</b> do Argo CD importa-o em cada cluster com a password do cofre; a CI falha se uma password ficar por mascarar.</li>
+    <li><b>Prova de que os números batem</b>: um verificador independente compara o Superset com o gold (8 casos, 0 diferenças).</li>
+  </ul>
+  <p><b>Lição da junção:</b> a vista <code>dim_asset</code> tem uma linha por ativo <i>e por release</i>. Juntar só por <code>asset_id</code> multiplicava todas as somas pelo número de releases. Uma junção errada não dá erro; dá números errados com cara de certos.</p>
+  <div class="quiz">
+    <h3>Perguntas do capítulo 24</h3>
+    <div class="q"><div class="qt"><input type="checkbox" id="q24-1"><label for="q24-1">O que significa "fechar uma base a PUBLIC", e que risco tirou?</label></div>
+      <details><summary>Ver resposta</summary><div>Tirar o privilégio <code>CONNECT</code> que o Postgres dá por omissão a todos os papéis. Antes, um papel feito para ler o gold podia ligar-se à <code>ingest</code> e ler a spool; agora cada papel só entra nas bases que lhe foram dadas.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q24-2"><label for="q24-2">Porque é que o dashboard do Superset é importado num Job PostSync e não criado à mão?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque assim o dashboard faz parte do git: um cluster novo (ou reconstruído) recebe-o sozinho, e uma mudança passa pela revisão e pela CI. Criado à mão, perdia-se na reconstrução e ninguém saberia o que mudou.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q24-3"><label for="q24-3">Para que serve o <code>statement_timeout</code> num papel de leitura?</label></div>
+      <details><summary>Ver resposta</summary><div>Para que uma consulta lenta de um painel ou de uma página não ocupe o Postgres partilhado indefinidamente. Falha a consulta (o leitor vê um erro) em vez de afetar a recolha e os pipelines.</div></details></div>
+  </div>
+</section>
+
+<!-- ============================================================ 25 -->
+<section class="chapter" id="reconstruir">
+  <div class="chapnum">Capítulo 25 · Parte VII · Da plataforma ao produto</div>
+  <h2>Reconstruir do zero: o ensaio que encontrou o passo escondido</h2>
+  <div class="goal"><b>Objetivo:</b> saber reconstruir a plataforma a partir do git e dos backups, e perceber porque é que um runbook só vale depois de ensaiado.</div>
+  <p>O DoD da Fase 9 pedia "destruir a VM e reconstruir tudo a partir do repo, sem passos manuais não documentados". Destruir a produção teria riscos reais (paragem, um disco esquecido a estourar os 200 GB grátis). Escolheu-se a <b>opção C</b> (ADR-028): apagar a VM <b>local</b> e reconstruí-la com os mesmos scripts, e restaurar nela os <b>backups da Oracle</b>, com uma chave só de leitura que o Terraform cria e retira.</p>
+  <h3>Antes: três bloqueantes que o runbook escondia</h3>
+  <ol>
+    <li><b>Ordem do restauro</b>: os <code>bootstrap-postgres-*</code> já criavam as bases antes do <code>pg_restore --create</code>. Agora: <code>scripts/restore-databases.sh</code> (papéis → <code>DROP … WITH (FORCE)</code> + <code>pg_restore --create</code> → bootstrap), que recusa correr com o writer ou o lakeFS ligados.</li>
+    <li><b>Parar não funciona com GitOps</b>: o Argo CD repõe qualquer <code>scale 0</code>. Agora: <code>scripts/restore-mode.sh on|off</code> pausa o auto-sync do <code>root</code>, do modelo do ApplicationSet (senão ele repunha o auto-sync das apps filhas) e de cada app, e põe os escritores a 0.</li>
+    <li><b>Ler os backups fora da Oracle</b>: <code>scripts/restore-from-oracle.sh</code>, com a chave temporária.</li>
+  </ol>
+  <h3>Durante: 1 h 37 min, e um passo manual</h3>
+  <p>~80 min foram à espera de imagens (rede lenta); o resto somou ~15 min. E apareceu o que o ensaio existe para encontrar: <b>o Argo CD desistiu</b>. As apps dos segredos falharam enquanto o webhook do External Secrets esperava pela sua imagem, esgotaram as tentativas e ficaram assim. Foi preciso um sync à mão. Correção: <code>syncPolicy.retry</code> com 15 tentativas e recuo de 30 s a 10 min (~2 h) em todas as Applications, no modelo do ApplicationSet e nas duas <code>root</code>.</p>
+  <h3>Depois: decisões honestas</h3>
+  <ul>
+    <li>Sem cache de imagens e sem 2.º ensaio: o custo não compensa para algo raro. O DoD passou a <b>≤ 2 h a frio</b>.</li>
+    <li>O caminho da infraestrutura da Oracle (Terraform, <code>bootstrap-vm.sh</code>, Tailscale numa VM nova) fica <b>não ensaiado</b>, só com <code>terraform plan</code>, e está escrito assim.</li>
+    <li>O versionamento do SeaweedFS foi substituído pela cópia imutável fora da VM (ADR-013): é ela que serve de "máquina do tempo".</li>
+  </ul>
+  <div class="quiz">
+    <h3>Perguntas do capítulo 25</h3>
+    <div class="q"><div class="qt"><input type="checkbox" id="q25-1"><label for="q25-1">Porque é que a opção C prova os backups da produção sem lhe tocar?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque restaura os dumps e a cópia do lake da Oracle numa VM local nova, com uma chave que só lê esses buckets e que existe só durante o ensaio. Se os backups não chegassem para voltar a ter os dados, via-se ali, sem parar a produção.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q25-2"><label for="q25-2">Porque é que o <code>restore-mode</code> tem de pausar também o modelo do ApplicationSet?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque o ApplicationSet regenera as aplicações filhas a partir do seu modelo; se o modelo tiver auto-sync, ele volta a ligá-lo nas apps (o 1.º ensaio viu o writer voltar a 1 réplica). Tem de se pausar a fonte, não só as cópias.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q25-3"><label for="q25-3">O que fez o Argo CD no ensaio, e porque é que isso violava o DoD?</label></div>
+      <details><summary>Ver resposta</summary><div>Esgotou as tentativas de sincronizar as apps dos segredos (o webhook ainda não existia) e parou de tentar; foi preciso um sync manual. O DoD proíbe passos manuais não documentados; a correção foi dar-lhe tentativas suficientes para esperar pelas imagens.</div></details></div>
+  </div>
+</section>
+
+<!-- ============================================================ 26 -->
+<section class="chapter" id="devagar">
+  <div class="chapnum">Capítulo 26 · Parte VII · Da plataforma ao produto</div>
+  <h2>O que parte devagar: metadados, kernels e endurecimento que se morde</h2>
+  <div class="goal"><b>Objetivo:</b> reconhecer as falhas que não aparecem no primeiro dia, mas aparecem ao fim de semanas ou meses, e saber dar-lhes um teto.</div>
+  <h3>Metadados do lakeFS: o que não se apaga</h3>
+  <p>Medido a 22-11: <b>80 % do lake eram metadados do próprio lakeFS</b>, que crescem com cada commit e nunca se apagam (a GC apaga dados, não metadados). Com a cadência de então, os 20 GB grátis acabavam em 2027. Primeiro baixou-se o número de commits (lotes de 15 min; <code>range_raggedness_entries</code>). Depois, o único teto verdadeiro (ADR-021): <b>um repositório por ano</b>, rodado a 1 de janeiro; o anterior fica 30 dias só de leitura e depois apaga-se. O nome do repositório vive numa só variável (<code>envs/&lt;env&gt;/lake/lake.env</code>, passada por ConfigMap) e a troca é um script ensaiado (<code>scripts/lakefs-rotate.sh</code>). A primeira é a 1-1-2027.</p>
+  <h3>Kernels: a atualização que ninguém pediu</h3>
+  <p>A 10-12, as atualizações automáticas instalaram o kernel 7.0.0-48 na VM local. No arranque seguinte, o AppArmor passou a negar um sinal (<code>signal=urg</code>) aos contentores, e o Postgres ficou para sempre em "recovery mode" (388 negações). Os dados estavam intactos. Os kernels ficaram <b>fixados</b>: o Lima no 34, a Oracle no <code>1016-oracle</code> (com o 1020 removido antes de alguma vez arrancar). O preço: <b>não há atualizações de kernel automáticas</b>; passam a ser uma tarefa planeada, com reinício e verificação do Postgres.</p>
+  <h3>Endurecimento que se morde a si próprio</h3>
+  <p>No endurecimento da Fase 9, os pods passaram a ter o disco de raiz só de leitura. Semanas depois (13-12), a GC semanal do lakeFS falhou: <i>"Error Creating Dir: gc.db"</i>. O lakeFS precisava de uma pasta de trabalho para a GC, e a raiz já não aceitava escritas. Correção: um <code>emptyDir</code> próprio para essa pasta.</p>
+  <p><b>Lição:</b> uma mudança de segurança tem de ser testada também nos caminhos <b>raros</b> (o que corre uma vez por semana), não só no arranque do pod.</p>
+  <h3>Alarmes que vigiam o que é lento</h3>
+  <p>Para o que corre de dia a dia (gold, G1, ML), o <code>pipeline-freshness</code> envia à OCI a idade da última corrida boa, e os alarmes olham para uma janela de 1 h (nunca <code>[1d]</code>, que custava leituras). A auditoria diária do lakeFS (ADR-030) grava em <code>quality.lake_audit</code>, com alarmes se encontrar escritas sem dono ou se deixar de correr.</p>
+  <div class="quiz">
+    <h3>Perguntas do capítulo 26</h3>
+    <div class="q"><div class="qt"><input type="checkbox" id="q26-1"><label for="q26-1">Porque é que a GC não resolve o crescimento dos metadados do lakeFS?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque a GC apaga objetos de dados que nenhum commit retido usa; os commits e os seus índices (metadados) ficam para sempre. Só um repositório novo começa do zero: daí a rotação anual.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q26-2"><label for="q26-2">Que troca fizeste ao fixar o kernel, e como a compensas?</label></div>
+      <details><summary>Ver resposta</summary><div>Ganhaste estabilidade (o kernel que se sabe que funciona com o Postgres) e perdeste correções de segurança automáticas. Compensa-se com uma atualização planeada: instalar, reiniciar, verificar <code>journalctl -k | grep DENIED.*signal=urg</code> e o Postgres, e só depois fixar o novo.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q26-3"><label for="q26-3">Como é que o disco só de leitura partiu a GC, e o que mudarias no teu processo?</label></div>
+      <details><summary>Ver resposta</summary><div>A GC do lakeFS escreve uma base temporária (<code>gc.db</code>) numa pasta local; com a raiz só de leitura, falhou. No processo: depois de endurecer, correr à mão também os trabalhos raros (GC, ensaios, rotação) antes de dar a mudança por boa.</div></details></div>
+  </div>
+</section>
+
+<!-- ============================================================ 27 -->
+<section class="chapter" id="cadeia">
+  <div class="chapnum">Capítulo 27 · Parte VII · Da plataforma ao produto</div>
+  <h2>A cadeia de fornecimento: o que entra numa imagem</h2>
+  <div class="goal"><b>Objetivo:</b> perceber porque é que fixar versões (por digest e por lockfile) não é burocracia, a partir de um incidente real.</div>
+  <h3>O incidente de 17-12</h3>
+  <p>A imagem nova do <code>ingest</code> (o snapshot do estado, ADR-032) instalou as dependências com um <code>pip install</code> sem lockfile. Saiu uma versão nova do <code>asyncua</code>, e o collector <b>não arrancou</b> na Oracle (<code>ImportError: OverflowPolicy</code>). Fez-se rollback da imagem e corrigiu-se a causa, não o sintoma:</p>
+  <ul>
+    <li>as imagens instalam a partir do <code>uv.lock</code>, <b>com hashes</b>: a mesma árvore de dependências que os testes usaram;</li>
+    <li>a CI faz um <b>smoke import</b> do código de cada imagem antes do scan e do push: uma imagem que nem importa não chega ao registo.</li>
+  </ul>
+  <h3>As camadas que já existiam</h3>
+  <ul>
+    <li><b>Imagens fixadas por digest</b> nos manifests (<code>@sha256:…</code>), não por tag: uma tag pode ser movida; um digest não.</li>
+    <li><b>Imagens próprias</b> (Superset, MLflow, a UI) construídas na CI, com Trivy, SBOM e proveniência. A imagem oficial do Superset trazia 16 vulnerabilidades críticas: foram todas corrigidas, nenhuma aceite.</li>
+    <li><b>Modelos de ML</b>: um ficheiro <code>joblib</code> executa código ao ser carregado, por isso o registo confere o <b>sha256</b> contra o cartão do modelo antes de o abrir. É a mesma ideia de um digest, aplicada aos dados.</li>
+  </ul>
+  <div class="quiz">
+    <h3>Perguntas do capítulo 27</h3>
+    <div class="q"><div class="qt"><input type="checkbox" id="q27-1"><label for="q27-1">Os testes passaram e a imagem partiu na produção. Como é que isso é possível?</label></div>
+      <details><summary>Ver resposta</summary><div>Os testes correram com as dependências do lockfile; a imagem instalou outras (as mais recentes, sem lockfile). Eram dois programas diferentes. Instalar a partir do <code>uv.lock</code> com hashes faz da imagem exatamente o que foi testado.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q27-2"><label for="q27-2">Qual é a diferença entre fixar uma imagem por tag e por digest?</label></div>
+      <details><summary>Ver resposta</summary><div>Uma tag é um nome que pode passar a apontar para outra imagem; um digest é o hash do conteúdo e só corresponde àquela imagem. Por digest, o cluster corre sempre os mesmos bytes, e um rollback é exato.</div></details></div>
+    <div class="q"><div class="qt"><input type="checkbox" id="q27-3"><label for="q27-3">Porque é que se confere o sha256 de um modelo antes de o carregar?</label></div>
+      <details><summary>Ver resposta</summary><div>Porque carregar um <code>joblib</code>/pickle executa código. Se alguém trocasse o ficheiro, carregá-lo seria correr o código dessa pessoa dentro do Airflow. Conferir o hash contra o cartão garante que é o modelo aprovado.</div></details></div>
+  </div>
+</section>
+
 <!-- ============================================================ G -->
 <section class="chapter" id="glossario">
   <div class="chapnum">Glossário</div>
@@ -1565,5 +1775,47 @@ nc -z -w 3 github.com 443                       && echo aberto || echo recusado 
   update();
 })();
 </script>
+<!-- MC:start -->
+<style>
+.mc { display: grid; gap: 6px; margin: 10px 0 4px 28px; }
+.mc button { text-align: left; font: inherit; font-size: 16px; line-height: 1.4; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); color: var(--ink); cursor: pointer; }
+.mc button:hover:not(:disabled) { border-color: var(--accent); }
+.mc button.ok { border-color: var(--good); background: color-mix(in srgb, var(--good) 14%, var(--paper)); }
+.mc button.no { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--paper)); text-decoration: line-through; opacity: .75; cursor: default; }
+.mc .fb { font-family: var(--font-head, inherit); font-size: 14px; min-height: 1em; }
+.mc .fb.ok { color: var(--good); } .mc .fb.no { color: var(--bad); }
+</style>
+<script type="application/json" id="mc-data">{"q1-1": ["A plataforma é o que todos os projetos partilham (Airflow, Postgres, lakeFS, Argo CD, cofre); o projeto traz o seu código, DAGs, imagens e repositório lakeFS", "A plataforma é o cluster da Oracle; o projeto é o cluster local", "A plataforma é o código Python; o projeto são os manifests do Kubernetes", "Não há diferença: são dois nomes para o mesmo repositório"], "q1-2": ["O local serve para desenvolver e desliga-se com o Mac; o da Oracle está sempre ligado e faz a recolha 24 h, com a mesma plataforma", "O local guarda os backups da Oracle", "Um corre o Airflow e o outro corre o lakeFS", "O da Oracle é só uma cópia de leitura do local"], "q1-3": ["Push no projeto → CI testa e publica a imagem com o SHA → commit no platform muda a imagem → o Argo CD da Oracle aplica", "Push no projeto → o CI faz kubectl apply diretamente na Oracle", "Copiar a imagem por SSH para a VM e reiniciar o pod", "Mudar a imagem com kubectl set image na Oracle"], "q1-4": ["O SHA identifica exatamente o código e nunca muda de significado; latest muda a cada build", "latest é mais lento a descarregar", "O GHCR não aceita a tag latest", "O SHA ocupa menos espaço no registo"], "q2-1": ["O Postgres precisa de disco próprio e identidade estável; o writer não guarda estado local, qualquer pod igual serve", "O Postgres precisa de mais CPU", "Um Deployment não pode ter variáveis de ambiente", "O writer corre várias réplicas e o Postgres não pode"], "q2-2": ["Pede a cada pod que termine com tempo para gravar; parar a VM a seco matava contentores a meio de escrever", "Apaga os volumes antes de desligar", "Faz backup automático do Postgres", "Atualiza o k3s antes de desligar"], "q2-3": ["Nada: o local-path não impõe o tamanho; o limite real é o disco da VM", "O Kubernetes corta a escrita aos 20 Gi", "O Postgres lê o tamanho do PVC e para aos 20 Gi", "O Argo CD apaga o volume se passar do pedido"], "q2-4": ["É margem para o sistema operativo e o k3s em picos; os pods continuam limitados à RAM", "Para os pods usarem mais memória do que o limite", "Para o Postgres guardar a cache na swap", "Porque a Oracle obriga a ter swap"], "q3-1": ["Uma pasta projects/<nome>/k8s, um DAG bundle novo, a variável da imagem, os segredos no cofre e o repositório lakeFS; a plataforma em si não muda", "Uma cópia nova de todo o repositório platform", "Um cluster novo para o projeto", "Nada: o Airflow encontra os DAGs sozinho no GitHub"], "q3-2": ["Porque um segredo publicado fica exposto e pode ser copiado de imediato; apagá-lo depois não o despublica", "Porque o gitleaks só funciona em repositórios privados", "Porque o GitHub cobra a análise em repositórios públicos", "Por ser mais rápido num repositório privado"], "q3-3": ["Os componentes partilham contratos e testes; separá-los obrigava a coordenar versões entre repositórios", "O GitHub limita o número de repositórios grátis", "O Argo CD só lê um repositório", "O CI não consegue construir imagens de vários repositórios"], "q4-1": ["O Argo CD deteta a diferença e, com selfHeal, repõe a imagem do git em minutos", "A mudança fica até ao próximo commit", "O pod fica com as duas imagens", "O Argo CD apaga a aplicação"], "q4-2": ["Para que um manifest apagado no git não apague o Postgres ou o SeaweedFS e os dados", "Para poupar CPU ao Argo CD", "Porque o prune não funciona com StatefulSets", "Para o Argo CD sincronizar mais depressa"], "q4-3": ["Porque há diferenças por ambiente (por exemplo como se lê o cofre), juntadas à parte partilhada", "Porque o Argo CD não aceita duas fontes", "Para os dois clusters terem versões diferentes de tudo", "Por causa do limite de tamanho do repositório"], "q4-4": ["Gera uma Application por pasta projects/*/k8s/*; ao criares a pasta, aparece a app api no namespace api", "Cria um repositório novo no GitHub", "Faz build da imagem do projeto", "Nada até alguém criar a Application à mão"], "q4-5": ["Para a raiz não apagar as apps ot e ingest antes de o ApplicationSet as recriar", "Para poupar memória durante a mudança", "Porque o prune apagava o repositório antigo", "Para o CI correr mais depressa"], "q5-1": ["O repositório é público: um segredo cifrado fica exposto a ataques offline para sempre; o cofre dá auditoria, rotação e uma fonte única", "Porque o SOPS não funciona em arm64", "Porque cifrar torna o git mais lento", "Porque o Argo CD não lê ficheiros cifrados"], "q5-2": ["É a credencial para entrar no cofre; na Oracle usa-se o instance principal, a VM prova a identidade sem chave guardada", "É a palavra-passe do administrador do Postgres", "É o primeiro segredo criado no cofre", "É uma chave guardada no git, cifrada"], "q5-3": ["Porque as bases já usam as palavras-passe atuais; gerar novas deixava as apps sem ligação", "Porque o cofre não sabe gerar palavras-passe", "Para o script correr mais depressa", "Porque a Oracle cobra por cada segredo gerado"], "q5-4": ["É uma cópia de chaves de lakefs-auth; derivando, há uma só fonte e nunca divergem numa rotação", "Porque o cofre não aceita mais segredos", "Porque o lakeFS gera as chaves sozinho", "Para poupar espaço no cofre"], "q5-5": ["Qualquer pod que chegue a 169.254.169.254 pode pedir credenciais; fecha-se com NetworkPolicies que bloqueiam esse endereço", "A VM fica sem acesso à internet; abre-se a firewall", "As chaves expiram todos os dias; renova-se à mão", "Não cria risco nenhum"], "q6-1": ["O SSH passa dentro da rede privada do Tailscale, por ligações de saída", "Usa a porta 443 em vez da 22", "A Oracle abre a 22 só para o teu IP", "Pela consola de série da Oracle"], "q6-2": ["Para não ficares trancado fora se o Tailscale não funcionasse", "Porque a Oracle não deixa fechar portas com SSH ligado", "Para o Tailscale aprender a porta", "Por causa do custo da firewall"], "q6-3": ["É um relay do Tailscale, usado quando não há ligação direta; continua cifrado de ponta a ponta", "É a VPN da Oracle", "É um servidor de DNS", "É um proxy que decifra o tráfego"], "q7-1": ["O Terraform não a conhece e tenta criar outra; importa-se a existente antes", "O Terraform adota-a automaticamente", "O Terraform apaga a VM existente", "Nada: o apply não faz nada sem estado"], "q7-2": ["Porque tudo o que o Terraform gere fica em claro no terraform.tfstate", "Porque o Terraform não sabe falar com o cofre", "Porque a Oracle cobra os segredos criados pelo Terraform", "Porque os segredos ficariam no git"], "q7-3": ["Que os .tf correspondem exatamente ao recurso real; senão o apply podia recriar a VM e apagar o disco", "Que o import falhou", "Que o Terraform não tem permissões", "Que a VM está desligada"], "q7-4": ["Se o perderes, o Terraform esquece o que gere; resolve-se com um backend remoto num bucket com versões", "Nenhum: o estado recria-se sozinho", "O Mac fica mais lento; resolve-se apagando-o", "A Oracle apaga os recursos sem estado"], "q8-1": ["Para o git do platform ser a única verdade e separar 'há imagem nova' de 'decidimos usá-la'; e não dar credenciais dos clusters ao CI", "Porque o GitHub Actions não suporta Kubernetes", "Porque o deploy demoraria demasiado no CI", "Porque o CI não tem acesso à internet"], "q8-2": ["Não correriam nos clusters arm64 sem emulação", "Seriam maiores mas funcionariam igual", "O Trivy deixaria de as analisar", "Nada: o Docker converte a arquitetura"], "q8-3": ["Actions fixadas por SHA, análise de vulnerabilidades das imagens e imagens assinadas", "Mais testes unitários, mais memória e mais CPU", "Um segundo repositório, um segundo CI e um segundo registo", "Builds noturnas, notificações por email e badges"], "q9-1": ["Só um push no projeto: o dag-processor volta a clonar em até 120 s", "Uma imagem nova e um helm upgrade", "Reiniciar o scheduler à mão", "Um commit no platform com o horário novo"], "q9-2": ["Uma imagem nova e mudar MODBUS_PIPELINES_IMAGE no platform", "Só um push: o bundle traz o código da biblioteca", "Reiniciar o Airflow", "Nada: a biblioteca é lida do GitHub em cada tarefa"], "q9-3": ["Para não misturar código de projetos na plataforma nem juntar as dependências de todos", "Porque a nossa imagem seria maior", "Porque o chart Helm não aceita imagens próprias", "Por causa do custo do GHCR"], "q9-4": ["catchup=True criou runs desde 07-11; sem bronze, cada uma terminou como saltada, em série", "O Airflow tinha um erro e repetiu tudo", "Alguém carregou no botão de backfill", "A Oracle tinha o relógio errado"], "q10-1": ["Para limitar o estrago de uma credencial roubada e poder rodar uma sem afetar as outras", "Porque o Postgres só aceita um cliente por utilizador", "Para o Postgres ser mais rápido", "Porque o superutilizador não pode ligar-se pela rede"], "q10-2": ["Porque as ligações locais de 127.0.0.1 entram sem palavra-passe (trust); testa-se pela rede", "Porque o psql não existe dentro do pod", "Porque o pod não tem rede", "Porque o Postgres recusa sempre ligações locais"], "q10-3": ["No Postgres: sem ele, os objetos do SeaweedFS ficam sem história", "No SeaweedFS, ao lado dos dados", "No git do projeto", "Na memória do lakeFS, recriados ao arrancar"], "q11-1": ["Uma hora de silver custa ~1 s; em série, mil horas levam ~2 min, e o CPU fica previsível", "Porque o Airflow não sabe correr em paralelo", "Porque a Oracle cobra por tarefa paralela", "Porque o lakeFS só aceita um merge por dia"], "q11-2": ["Os limites são máximos, não consumos; deixa de funcionar quando vários chegam ao limite ao mesmo tempo", "O Kubernetes divide a RAM igualmente por todos", "A swap cobre sempre a diferença", "Não funciona: os pods nem arrancam"], "q12-1": ["O local tinha coisas criadas à mão fora do git; num cluster novo só existe o que está descrito", "A Oracle tem um Kubernetes diferente", "O local tem mais memória e esconde erros de memória", "A Oracle não tem internet"], "q12-2": ["Uma verificação que parecia provar algo mas não provava; verifica pelo caminho real", "Todos vieram de falta de memória", "Todos vieram do Tailscale", "Todos foram erros de digitação"], "q13-1": ["A monitorização avisa de problemas corrigíveis; sem backups, alguns problemas ficam irreversíveis", "Porque os backups são mais baratos", "Porque a monitorização já tinha nota máxima", "Porque os backups são obrigatórios por lei"], "q13-2": ["As apps têm a chave de administrador e o bypass gates_installer=true: o hook impede acidentes, não quem tem a chave", "Porque o hook às vezes não corre", "Porque o G2 não tem testes", "Porque o lakeFS ignora hooks no main"], "q13b-1": ["Qualquer um que crie um pod pode pôr-lhe a etiqueta; a exceção tem de ser por algo que o projeto não controla, como o namespace", "Porque as etiquetas não chegam às NetworkPolicies", "Porque os pods não podem ter etiquetas", "Porque gastava demasiada memória"], "q13b-2": ["Só o restauro prova que o ficheiro está completo e utilizável", "Porque a Oracle apaga backups não testados", "Porque um backup sem teste não é cifrado", "Porque o teste comprime o backup"], "q13b-4": ["Criar uma quota só trava gastos; apagá-la pode soltá-los, por isso a retoma é feita por uma pessoa", "Porque a Oracle não deixa apagar quotas", "Por esquecimento na política IAM", "Porque apagar quotas custa dinheiro"], "q13b-5": ["A promoção não perguntava ao CI; agora o promote-oracle.sh recusa um commit sem CI verde", "O CI estava desligado", "O GitHub não mostrava o vermelho", "O Argo CD ignorava os commits vermelhos"], "q13b-6": ["O Postgres tem 100 ligações partilhadas; um pico do OpenMetadata podia deixar o writer sem ligação", "Porque cada ligação custa dinheiro", "Porque o OpenMetadata fica mais rápido", "Porque o OpenSearch só aceita 20"], "q13b-7": ["Faltava a permissão OBJECT_OVERWRITE para multipart; a Oracle responde 'não encontrado' em vez de 'proibido'", "O bucket estava noutra região", "O bucket tinha sido apagado nessa noite", "Um erro temporário da Oracle"], "q13b-8": ["Cada commit reescrevia o pedaço do índice, e com pedaços de 50 000 entradas o lake era um só pedaço", "Porque os ficheiros Parquet eram muito grandes", "Porque a GC estava desligada", "Porque o lakeFS guardava cópias dos dados"], "q13b-9": ["Se o estado se perdesse, um apply criaria uma 2.ª VM paga; com a importação adota a que existe", "Porque impede alguém de desligar a VM", "Porque baixa o preço da VM", "Porque apaga VMs duplicadas"], "q13b-10": ["A Oracle reavalia o alarme a cada minuto e relê a janela inteira: um dia de janela × 1 440 avaliações", "Porque o sinal era muito grande", "Porque cada email do alarme custa dinheiro", "Porque o alarme guardava um ano de dados"], "q13b-3": ["O CI travou uma imagem com vulnerabilidades críticas conhecidas e mostrou que a plataforma a usava", "Porque a imagem ficou mais pequena", "Porque o build ficou mais rápido", "Porque o Trivy corrigiu as vulnerabilidades sozinho"], "q13c-1": ["Um alarme que dispara quando um sinal periódico deixa de chegar; apanha o backup que falha e o que nem correu", "Um alarme que desliga a VM se o backup falhar", "Um backup que se apaga sozinho", "Um alarme que só dispara de noite"], "q13c-2": ["A admissão recusa hostNetwork fora do kube-system; as métricas vêm de /proc e /sys montados", "Porque o node-exporter não precisa de métricas do nó", "Porque hostNetwork gasta mais memória", "Porque o Prometheus não lê hostNetwork"], "qx-1": ["Contentores mortos a seco podem corromper escritas do SeaweedFS/Postgres; mudaria para encerramento gracioso e backups testados", "Nada: o Kubernetes recupera tudo sozinho", "Só se perde a hora corrente da silver", "O Argo CD apaga tudo e reinstala"], "qx-2": ["Nova versão no cofre → atualizar o papel no Postgres → o ESO atualiza o Secret → reiniciar os pods do Airflow", "Mudar no Secret do Kubernetes e pronto", "Reiniciar o Postgres com a nova palavra-passe no git", "Apagar o utilizador e deixar o Airflow recriá-lo"], "qx-3": ["Na Oracle qualquer pod podia pedir credenciais da VM e ler todo o cofre; daí o bloqueio dos metadados", "Porque os DAGs não podem fazer pedidos HTTP", "Porque a API do cofre é paga", "Não é perigoso"], "qx-4": ["Não aplico: procuro o 'forces replacement' e corrijo até o plan dar 0 a destruir", "Aplico: a VM nova fica igual", "Faço destroy primeiro para limpar", "Ignoro o aviso, é normal"], "qx-5": ["No projeto: DAGs, Dockerfile e CI; no platform: o bundle, a imagem e os ExternalSecrets; no cofre: os segredos dele", "Um Airflow novo só para ele", "Copiar os DAGs para dentro do repositório platform", "Nada: o Airflow descobre o projeto sozinho"], "qx-6": ["Synced quer dizer que o cluster tem o que o git diz, não que funciona; verifico se a imagem existe e é pública", "É um erro do Argo CD; reinstala-se", "O Kubernetes está sem memória", "Impossível: Synced garante que os pods correm"], "qx-7": ["Os recursos continuam a existir mas o Terraform esquece-os; recupera-se com import até o plan dar 0/0", "A Oracle apaga os recursos sem estado", "Basta correr terraform apply de novo", "Recupera-se do git, onde está o estado"], "qx-8": ["k3s em dois clusters, GitOps com Argo CD, segredos num cofre, sem portas abertas, projetos por repositório, lake versionado com gates", "Um servidor Python com uma base de dados", "Um cluster na cloud paga com Kafka e Spark", "Scripts manuais copiados por SSH"], "q16-1": ["Duas: a saída do ot só permite DNS, e a entrada do Postgres só aceita os seus clientes", "Nenhuma: o Postgres pede palavra-passe", "Uma: a firewall da Oracle", "Três: o Tailscale, a firewall e o Postgres"], "q16-2": ["Precisa da internet para clonar os DAG bundles do GitHub; fica tudo aberto exceto os metadados", "Porque o Airflow não suporta NetworkPolicies", "Por esquecimento", "Porque o Airflow só fala com o Postgres"], "q16-3": ["O kube-router junta o IP do pod novo às regras uns segundos depois; o pg_dump tentava logo no primeiro segundo", "A palavra-passe estava errada", "O Postgres estava desligado", "O teste manual usava outra base"], "q16-4": ["O destino pode ter uma regra de entrada que não inclui o ingest: é preciso abrir as duas fechaduras", "Porque as regras de saída demoram uma hora", "Porque o writer usa UDP", "Porque o data não tem serviços"], "q17-1": ["O bronze é a prova do que chegou: se a conversão tiver um bug, reprocessa-se a partir dele (ELT)", "Porque texto ocupa menos espaço", "Porque o Parquet não guarda números", "Porque o gateway só envia texto"], "q17-2": ["Cada evento tem um event_id determinístico, e o spool e a silver deduplicam por ele", "O collector nunca reenvia nada", "O lakeFS rejeita ficheiros iguais", "O OPC UA garante entrega única"], "q17-3": ["É colunar e comprimido: lê depressa, mas mudar uma linha obriga a reescrever o ficheiro", "Porque não tem índices", "Porque só funciona no S3", "Porque não aceita números decimais"], "q17-4": ["60 vezes mais ficheiros pequenos: mais metadados, mais pedidos, pior compressão", "Fica tudo mais rápido", "Nada muda", "O lakeFS recusa partições por minuto"], "q18-1": ["A silver de cada hora no main até às :30 seguintes em 98 % das horas: ~14 horas falhadas por mês", "100 % das horas sempre a horas, sem orçamento", "Pelo menos uma hora por dia", "Não se define SLO para dados"], "q18-2": ["Corrigir esconde o problema e muda dados sem rasto; bloquear torna-o visível e deixa a decisão a quem sabe", "Porque corrigir é mais lento", "Porque o lakeFS não deixa corrigir", "Porque bloquear gasta menos memória"], "q18-3": ["O da CPU vigia a plataforma; o de frescura vigia o produto (os dados deixaram de chegar)", "São o mesmo alarme com nomes diferentes", "O da CPU é na Oracle, o de frescura no Mac", "O de frescura mede a temperatura da VM"], "q19-1": ["Repetir um gate dá o mesmo resultado; um erro de rede pode passar na tentativa seguinte", "Porque os retries custam dinheiro", "Porque o G2 é mais rápido sem retries", "Por esquecimento na configuração"], "q19-2": ["Declarar a silver como asset produzido pelo silver_hourly e pôr o gold a depender dele", "Correr o gold de minuto a minuto", "Juntar o gold e a silver na mesma tarefa", "Pôr um sleep no gold até haver silver"], "q19-3": ["O caminho inverso do número até à fonte: tabelas, transformações e corridas", "Quem viu o dashboard", "Quanto custou o número", "A velocidade do dashboard"], "q20-1": ["RPO ≈ 1 dia e RTO ≈ horas; melhoram com dumps mais frequentes (ou WAL) e reconstrução ensaiada", "RPO 0 e RTO 0: nada se perde", "RPO ≈ 1 semana e RTO ≈ 1 mês", "Não se aplicam a plataformas pequenas"], "q20-2": ["Quem tivesse a identidade da VM podia apagar os backups antes de estragar os dados", "Porque apagar backups custa dinheiro", "Porque a VM não sabe apagar objetos", "Para poupar pedidos ao Object Storage"], "q20-3": ["Para ler o cofre de um pod: bloqueio dos metadados, admissão sem hostNetwork, e prefixo dos ExternalSecrets", "Uma palavra-passe muito longa", "Dois backups no mesmo disco", "Um só firewall muito restritivo"], "q21-1": ["Volume, latência exigida e quem consome e para quê", "Linguagem, cloud e preço", "Número de engenheiros, prazos e orçamento", "Cor do dashboard, nome do projeto e logótipo"], "q21-2": ["Com vários consumidores do mesmo fluxo, baixa latência para tempo real, ou volume que o Postgres não aguente", "Sempre: o Kafka é melhor", "Nunca: o Postgres substitui sempre um broker", "Quando o Postgres tiver mais de 1 GB"], "q21-3": ["O ensaio de restauro: obriga a perceber todas as peças e é uma história concreta", "Ler a documentação do Kubernetes", "Decorar os comandos do kubectl", "Fazer um curso de cloud"], "q22-1": ["Traz manifests, namespace, rede, segredos, imagem e endereço; a plataforma dá Argo CD, Postgres, Airflow, cofre, admissão e monitorização", "Traz o seu próprio cluster e o seu Argo CD", "Traz tudo, a plataforma não dá nada", "Não traz nada: a plataforma cria-o sozinho"], "q22-2": ["O oracle avança para o main inteiro, partilhado por todos; lê-se git log oracle..main antes de promover", "Por um erro do Argo CD", "Porque o CI juntou os commits", "Porque alguém fez push para o oracle"], "q22-3": ["Por isolamento (um site público é superfície de ataque) e porque a memória da agente-01 é o recurso mais apertado", "Porque o Django não corre em Kubernetes", "Porque a outra VM é mais rápida", "Porque a Oracle obriga a separar"], "q23-1": ["O Prometheus só guarda 2 dias e o pior dia é o domingo; os pontos tinham de ficar fora da VM", "Porque a OCI mede melhor a memória", "Porque o Prometheus não mede memória", "Para enviar a fatura certa"], "q23-2": ["Com selfHeal, o Argo CD voltava a ligá-los minutos depois: a janela não poupava nada", "Nada: o Argo CD não mexe em réplicas", "O Argo CD apagava o OpenMetadata", "A janela ficava mais curta"], "q23-3": ["Medir com tempo (incluindo o pior dia), ligar a horas o que é pesado e raro, ligar a pedido o que é só para ver", "Comprar mais RAM, mais CPU e mais disco", "Desligar a monitorização, os backups e os alarmes", "Aumentar a swap até caber"], "q24-1": ["Tirar o CONNECT dado por omissão a todos os papéis: antes, um leitor do gold podia ligar-se à ingest", "Pôr a base acessível na internet", "Apagar o esquema public", "Tirar a palavra-passe ao administrador"], "q24-2": ["Assim o dashboard está no git: um cluster novo recebe-o sozinho e cada mudança é revista", "Porque o Superset não tem interface", "Porque é mais rápido do que clicar", "Porque o Argo CD obriga"], "q24-3": ["Uma consulta lenta é cortada em vez de ocupar o Postgres partilhado", "Para as consultas ficarem mais rápidas", "Para fechar a ligação ao fim de um dia", "Para o leitor poder escrever"], "q25-1": ["Restaura os backups da Oracle numa VM local nova, com uma chave só de leitura e temporária", "Porque desliga a Oracle durante 5 minutos", "Porque copia a VM da Oracle inteira", "Porque usa os backups do Mac"], "q25-2": ["O ApplicationSet regenera as apps a partir do modelo e repunha o auto-sync; tem de se pausar a fonte", "Porque o modelo guarda os dados", "Porque o modelo tem as palavras-passe", "Não é preciso, é só por cautela"], "q25-3": ["Esgotou as tentativas e parou; foi preciso um sync manual, e o DoD proíbe passos não documentados", "Apagou os segredos do cofre", "Sincronizou a versão errada", "Ficou sem memória"], "q26-1": ["A GC apaga dados sem uso; os commits e os seus índices ficam para sempre", "Porque a GC está desligada", "Porque a GC só corre uma vez por ano", "Resolve: a GC apaga também os metadados"], "q26-2": ["Ganhas estabilidade e perdes correções automáticas; compensas com uma atualização planeada e verificada", "Não há troca nenhuma", "Ficas sem acesso à internet", "O Postgres fica mais lento"], "q26-3": ["A GC escreve gc.db numa pasta local e a raiz já não aceitava escritas; testar também os trabalhos raros", "O disco encheu", "A GC perdeu a palavra-passe", "O lakeFS foi atualizado"], "q27-1": ["Os testes usaram o lockfile e a imagem instalou versões mais recentes sem ele: eram dois programas", "O teste estava mal escrito", "A Oracle tem outro Python", "A rede da Oracle estava em baixo"], "q27-2": ["Uma tag pode passar a apontar para outra imagem; um digest é o hash do conteúdo e não muda", "São a mesma coisa", "O digest é mais curto", "A tag é mais segura"], "q27-3": ["Carregar um joblib executa código; o hash garante que é o modelo aprovado", "Para o modelo carregar mais depressa", "Para comprimir o modelo", "Porque o MLflow obriga"]}</script>
+<script>
+(function () {
+  var MC = JSON.parse(document.getElementById("mc-data").textContent);
+  function seed(str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function shuffle(a, s) { for (var i = a.length - 1; i > 0; i--) { s = Math.imul(s ^ (s >>> 15), 2246822507) >>> 0; var j = s % (i + 1); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  Object.keys(MC).forEach(function (id) {
+    var cb = document.getElementById(id); if (!cb) return;
+    var q = cb.closest(".q"), qt = cb.closest(".qt"), det = q.querySelector("details");
+    var box = document.createElement("div"); box.className = "mc";
+    var fb = document.createElement("div"); fb.className = "fb";
+    var opts = MC[id].map(function (t, i) { return { t: t, ok: i === 0 }; });
+    shuffle(opts, seed(id)).forEach(function (o) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = o.t;
+      b.addEventListener("click", function () {
+        if (o.ok) {
+          b.classList.add("ok"); fb.className = "fb ok"; fb.textContent = "Certo. A explicação completa está abaixo.";
+          box.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+          if (det) det.open = true;
+          if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event("change")); }
+        } else {
+          b.classList.add("no"); b.disabled = true; fb.className = "fb no"; fb.textContent = "Ainda não. Pensa no porquê e tenta outra.";
+        }
+      });
+      box.appendChild(b);
+    });
+    box.appendChild(fb);
+    qt.insertAdjacentElement("afterend", box);
+  });
+})();
+</script>
+<!-- MC:end -->
 </body>
 </html>

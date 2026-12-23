@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 400" width="820" height="400" font-family="Helvetica, Arial, sans-serif" font-size="13">
+<title>Fase 9: o ensaio de reconstrução de 08-12 (opção C), com os tempos de cada passo</title>
+<rect width="820" height="400" fill="#ffffff"/>
+<text x="20" y="28" font-weight="bold" font-size="16" fill="#2c2c2a">Ensaio de 08-12: VM local do zero + backups da Oracle = 1 h 37 min</text>
+<text x="20" y="50" font-size="12.5" fill="#5f5e5a">cada barra tem o comprimento do tempo (escala: 1 min ≈ 7 px)</text>
+<rect x="20" y="75" width="18" height="34" fill="#e6f1fb" stroke="#185fa5"/>
+<rect x="38" y="75" width="35" height="34" fill="#e6f1fb" stroke="#185fa5"/>
+<rect x="73" y="75" width="560" height="34" fill="#fcebeb" stroke="#a32d2d"/>
+<text x="260" y="97" font-weight="bold" fill="#791f1f">imagens a frio ≈ 80 min (rede lenta)</text>
+<rect x="633" y="75" width="21" height="34" fill="#e6f1fb" stroke="#185fa5"/>
+<rect x="654" y="75" width="6" height="34" fill="#eaf3de" stroke="#3b6d11"/>
+<rect x="660" y="75" width="16" height="34" fill="#eaf3de" stroke="#3b6d11"/>
+<rect x="676" y="75" width="20" height="34" fill="#f1efe8" stroke="#5f5e5a"/>
+<text x="20" y="140" font-size="12.5" fill="#0c447c">■ VM + k3s 2,5 min · Argo CD + root 5 min · papéis (bootstrap) 3 min</text>
+<text x="20" y="160" font-size="12.5" fill="#27500a">■ restore-mode on + bases da Oracle 51 s · lake (56 603 objetos) 2 min 20 s</text>
+<text x="20" y="180" font-size="12.5" fill="#444441">■ verificação: 17 releases, LATEST_STABLE, trace até ao bronze ✓</text>
+<rect x="20" y="205" width="380" height="175" rx="8" fill="#faeeda" stroke="#854f0b"/>
+<text x="32" y="229" font-weight="bold" fill="#633806">Antes do ensaio: 3 bloqueantes no runbook</text>
+<text x="32" y="252" font-size="12.5" fill="#633806">1. ordem do restauro das bases errada</text>
+<text x="44" y="270" font-size="12" fill="#633806">→ restore-databases.sh</text>
+<text x="32" y="292" font-size="12.5" fill="#633806">2. o Argo CD desfaz "parar" (selfHeal)</text>
+<text x="44" y="310" font-size="12" fill="#633806">→ restore-mode.sh on | off</text>
+<text x="32" y="332" font-size="12.5" fill="#633806">3. sem forma de ler os backups fora da Oracle</text>
+<text x="44" y="350" font-size="12" fill="#633806">→ restore-from-oracle.sh + chave só de leitura</text>
+<text x="44" y="368" font-size="12" fill="#633806">   temporária (Terraform liga e desliga)</text>
+<rect x="420" y="205" width="380" height="175" rx="8" fill="#fcebeb" stroke="#a32d2d"/>
+<text x="432" y="229" font-weight="bold" fill="#791f1f">Durante o ensaio: o passo manual escondido</text>
+<text x="432" y="252" font-size="12.5" fill="#791f1f">As apps dos segredos falharam à espera da</text>
+<text x="432" y="270" font-size="12.5" fill="#791f1f">imagem do webhook e o Argo CD desistiu.</text>
+<text x="432" y="292" font-size="12.5" fill="#791f1f">Correção: syncPolicy.retry em todas as apps</text>
+<text x="432" y="310" font-size="12.5" fill="#791f1f">(15 tentativas, 30 s → 10 min).</text>
+<text x="432" y="340" font-size="12.5" fill="#791f1f">DoD revisto (decisão do Stéphane):</text>
+<text x="432" y="358" font-size="12.5" fill="#791f1f">≤ 2 h a frio, sem passos por documentar.</text>
+</svg>

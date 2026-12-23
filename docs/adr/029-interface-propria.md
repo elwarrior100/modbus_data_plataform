@@ -1,6 +1,6 @@
 # ADR-029: A interface própria (Fase 10)
 
-**Estado:** aceite (10-12): respostas na secção 8.
+**Estado:** aceite (10-12): respostas na secção 8. **DoD cumprido a 20-12 (§11): Fase 10 fechada.**
 **Liga a:** PLAN Fase 10; ADR-026 (Superset e dashboard executivo), ADR-023 (Grafana live e qualidade), ADR-027 (ML:
 `ml.predictions`, `ml.validation`), ADR-014 (Tailscale), PLAN §9 (orçamento de memória da Oracle).
 
@@ -116,5 +116,15 @@ Código: `api/app/risk.py` (a regra, com testes), rota `/api/risk`, `web/src/com
 - **Corrigido pelo caminho:** a consulta ao vivo das flags (o último valor de sempre por `LATERAL`) chegou a 35 s e
   estourou o `statement_timeout`; passou a ler os últimos 15 min (o collector grava-as de 5 em 5 min, ADR-032): 26 ms.
   O ciclo do SSE passou a descontar o tempo da consulta (eventos de 2 em 2 s, eram de 3,5 em 3,5 s).
-- **Por fazer, do Stéphane, só na UI:** (a) ativo pior agora e porquê, (b) consumo específico da bomba por turno na
-  última semana (= Superset), (c) o modelo avisou antes da última avaria?; e o telemóvel. Depois disto, a Fase 10 fecha.
+- **As 3 perguntas, só na página (https://industrial.taila669aa.ts.net, 20-12 ~17:00 UTC; o Stéphane pediu ao Claude
+  para as responder e verificar):**
+  - (a) **PUMP-01**: avaria das 14:31 às 15:36, 4 h em alarme do modelo nas 24 h, sem previsão até uma hora inteira
+    a trabalhar (o MOTOR-01 está "Low", com uma avaria de 2 min às 09:14).
+  - (b) Consumo específico da bomba por turno, 13 a 19-12: A 0,120, B 0,119, C 0,120, semana 0,120 kWh/m³; o mesmo
+    cálculo do Superset (Σ energy_kwh ÷ Σ volume_m3) no `gold.kpi_asset_shift`: 0,1200 / 0,1189 / 0,1200 / 0,1196.
+    **0 diferenças.**
+  - (c) **Sim:** "The model warned 3 h 31 min ahead: alarm from the 10:00 hour, fault at 14:31" (antecedência
+    contada desde que a previsão existe, o fim da hora prevista).
+  - Telemóvel (375 px): sem scroll horizontal (`scrollWidth` = 375), tudo legível.
+- **A Fase 10 fecha a 20-12.** Por afinar (não bloqueia): o resumo do topo diz "nothing unusual" logo depois de uma
+  avaria com aviso do modelo; podia mencioná-la.

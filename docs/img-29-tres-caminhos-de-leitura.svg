@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 400" width="820" height="400" font-family="Helvetica, Arial, sans-serif" font-size="13">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#444" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<title>Fase 7: três caminhos de leitura (agora, qualidade, negócio) e quem lê cada um</title>
+<rect width="820" height="400" fill="#ffffff"/>
+<text x="20" y="28" font-weight="bold" font-size="16" fill="#2c2c2a">Fase 7: o rápido, o da qualidade e o certo (cada leitor com o seu papel, só SELECT)</text>
+<rect x="20" y="60" width="160" height="70" rx="8" fill="#f1efe8" stroke="#5f5e5a"/>
+<text x="32" y="84" font-weight="bold" fill="#2c2c2a">collector</text>
+<text x="32" y="104" font-size="12" fill="#444441">cada amostra ~1 s</text>
+<line x1="180" y1="95" x2="230" y2="95" stroke="#444" stroke-width="1.4" marker-end="url(#a)"/>
+<rect x="230" y="60" width="180" height="70" rx="8" fill="#f1efe8" stroke="#5f5e5a"/>
+<text x="242" y="84" font-weight="bold" fill="#2c2c2a">spool ingest.events</text>
+<text x="242" y="104" font-size="12" fill="#444441">trigger (nunca faz falhar)</text>
+<line x1="410" y1="95" x2="460" y2="95" stroke="#185fa5" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="460" y="60" width="160" height="70" rx="8" fill="#e6f1fb" stroke="#185fa5"/>
+<text x="472" y="84" font-weight="bold" fill="#0c447c">live.readings</text>
+<text x="472" y="104" font-size="12" fill="#0c447c">Timescale, 7 dias</text>
+<line x1="620" y1="95" x2="660" y2="95" stroke="#185fa5" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="660" y="60" width="140" height="70" rx="8" fill="#e6f1fb" stroke="#185fa5"/>
+<text x="672" y="84" font-weight="bold" fill="#0c447c">Grafana Live</text>
+<text x="672" y="104" font-size="12" fill="#0c447c">p95 3,13 s no ecrã</text>
+<rect x="20" y="170" width="390" height="80" rx="8" fill="#faeeda" stroke="#854f0b"/>
+<text x="32" y="194" font-weight="bold" fill="#633806">gates e medições</text>
+<text x="32" y="214" font-size="12" fill="#633806">G2/G3 → quality.gate_runs · G1 → live.g1_batches (trigger)</text>
+<text x="32" y="232" font-size="12" fill="#633806">latência → quality.latency_runs</text>
+<line x1="410" y1="210" x2="660" y2="210" stroke="#854f0b" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="660" y="170" width="140" height="80" rx="8" fill="#faeeda" stroke="#854f0b"/>
+<text x="672" y="194" font-weight="bold" fill="#633806">Grafana</text>
+<text x="672" y="214" font-size="12" fill="#633806">Qualidade</text>
+<rect x="20" y="290" width="160" height="80" rx="8" fill="#eaf3de" stroke="#3b6d11"/>
+<text x="32" y="314" font-weight="bold" fill="#27500a">release do gold</text>
+<text x="32" y="334" font-size="12" fill="#27500a">(lakeFS, Fase 6)</text>
+<line x1="180" y1="330" x2="230" y2="330" stroke="#3b6d11" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="230" y="290" width="180" height="80" rx="8" fill="#eaf3de" stroke="#3b6d11"/>
+<text x="242" y="314" font-weight="bold" fill="#27500a">serving (Postgres)</text>
+<text x="242" y="334" font-size="12" fill="#27500a">linhas com coluna release</text>
+<text x="242" y="352" font-size="12" fill="#27500a">vistas gold.* seguem o ponteiro</text>
+<line x1="410" y1="330" x2="660" y2="330" stroke="#3b6d11" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="440" y="322" font-size="12" fill="#27500a">rollback: a vista muda, nada se copia</text>
+<rect x="660" y="290" width="140" height="80" rx="8" fill="#eaf3de" stroke="#3b6d11"/>
+<text x="672" y="314" font-weight="bold" fill="#27500a">Superset</text>
+<text x="672" y="334" font-size="12" fill="#27500a">KPIs, Σ ÷ Σ</text>
+<text x="672" y="352" font-size="12" fill="#27500a">dashboard = código</text>
+</svg>

@@ -3,8 +3,8 @@
 > Regras de colaboração: ver [`../CLAUDE.md`](../CLAUDE.md) (desde 2026-10-24 o Claude escreve o código e
 > explica-o; o Stéphane revê). Este documento é a fonte de verdade do âmbito e da sequência.
 
-**Data:** 2026-08-25 · **Rev:** 5 (10-12: estado e §13 atualizados) · **Estado:** Fases 0–7 e 9 concluídas; a 8 à espera
-da validação ao vivo (~05-01-2027); 10 (interface própria) em curso no repositório `industrial-ui` (ADR-029).
+**Data:** 2026-08-25 · **Rev:** 6 (20-12: Fase 10 fechada, §13 atualizada) · **Estado:** Fases 0–7, 9 e 10 concluídas; a 8 à espera
+da validação ao vivo (~05-01-2027); 10 (interface própria) concluída no repositório `industrial-ui` (ADR-029).
 Detalhe por fase na secção 8; o dia a dia em [`diario.md`](diario.md).
 **Host:** MacBook (12 cores, 36 GB RAM, ~690 GB livres)
 
@@ -94,7 +94,7 @@ de um treino de ML é o hash do commit; e "quem estragou o quê, quando" é um `
 │  MLflow: tracking + registry (artefactos no SeaweedFS, dados por tag lakeFS)   │
 │                                                                            │
 │  Grafana (live, <5 s)   ·   Superset (BI sobre gold)                       │
-│  Prometheus + Loki (observabilidade)   ·   Argo CD (GitOps)                │
+│  Prometheus (observabilidade)   ·   Argo CD (GitOps)                          │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -385,7 +385,7 @@ não estimada.
 ausência de leakage nas features point-in-time; as previsões aparecem no dashboard; um
 retrain a partir da tag registada reproduz as métricas.
 
-### Fase 9 — Hardening e produto final  ✅ software e dados (2026-12-08: reconstrução de raiz em 1 h 37 min a frio, ≤ 2 h, no cluster local com os backups da Oracle — ADR-028 opção C; `retry` no Argo CD; versionamento do SeaweedFS substituído pela cópia imutável — ADR-013; README); ⬜ **não ensaiado:** o caminho de infraestrutura da Oracle (Terraform + `bootstrap-vm.sh` + Tailscale numa VM nova) — precisaria de uma 2.ª VM Ampere, fora do grátis (a quota de 2 OCPU / 12 GB está toda na agente-01), fica coberto só por `terraform plan`; ⬜ **logs centralizados (Loki) não feitos** (honestidade pedida pela avaliação de 08-12)
+### Fase 9 — Hardening e produto final  ✅ software e dados (2026-12-08: reconstrução de raiz em 1 h 37 min a frio, ≤ 2 h, no cluster local com os backups da Oracle — ADR-028 opção C; `retry` no Argo CD; versionamento do SeaweedFS substituído pela cópia imutável — ADR-013; README); ⬜ **não ensaiado:** o caminho de infraestrutura da Oracle (Terraform + `bootstrap-vm.sh` + Tailscale numa VM nova) — precisaria de uma 2.ª VM Ampere, fora do grátis (a quota de 2 OCPU / 12 GB está toda na agente-01), fica coberto só por `terraform plan` (**lacuna aceite pelo Stéphane a 20-12**, sem mais trabalho); ⬜ **logs centralizados (Loki) não feitos** (honestidade pedida pela avaliação de 08-12)
 Prometheus (feito)/Loki (não feito), alerting (feito: alarmes OCI; 09-12 mais gold, G1 e ML), ~~CI~~ (feito: testes, Trivy, SBOM, imagens no GHCR), ~~Argo CD~~ (feito), ~~secrets~~ (feito:
 OCI Vault + External Secrets Operator, ADR-011), backups (feito em parte: dump diário do Postgres para Object Storage e
 backup semanal do disco, ADR-013; a garbage collection do lakeFS está ligada; o versionamento do SeaweedFS foi
@@ -396,12 +396,12 @@ ensaio, ADR-028 §9), sem passos manuais não documentados.
 
 ---
 
-### Fase 10 — Interface própria (pedido do Stéphane, 2026-12-05)  🟡 em curso (10-12: esqueleto no repositório `industrial-ui`, ADR-029 §8)
+### Fase 10 — Interface própria (pedido do Stéphane, 2026-12-05)  ✅ concluída (2026-12-20: DoD na Oracle, ADR-029 §11 — https://industrial.taila669aa.ts.net, latência p95 3,29 s, 57 MiB, as 3 perguntas respondidas só na página, kWh/m³ por turno = Superset, telemóvel)
 Uma UI própria e bonita para o produto, em vez de o utilizador final ver o Grafana (e o Superset): o estado ao vivo
 dos ativos, os KPIs do gold, as previsões do ML (risco de avaria, temperatura) e a qualidade dos dados. A decidir num
 ADR antes de começar: stack, onde corre (memória da Oracle apertada), acesso pelo Tailscale, de onde lê (o `serving` e
 o `live` do Postgres, sem tocar no lake).
-**DoD:** a definir no ADR — proposta no ADR-029 (08-12, por decidir: stack, página inicial, estilo).
+**DoD:** ADR-029 §6 (cumprido a 20-12, §11).
 
 ---
 
@@ -423,7 +423,7 @@ Por isso a plataforma corre por **perfis**, não toda de uma vez, e **o trabalho
 |---|---|---|
 | `core` (F0-F4) | k3s, SeaweedFS, Postgres, lakeFS, Airflow, OT sim | ~4-5 GB (medido) |
 | `core+gov` (F5-F6) | + OpenMetadata + OpenSearch | ~8-9 GB (medido ~6 GB + folga) |
-| `core+bi` (F7) | + Grafana, Prometheus, Loki, Superset | a medir; ~+2-3 GB |
+| `core+bi` (F7) | + Grafana, Prometheus, Superset | a medir; ~+2-3 GB |
 | `full` (F8-F9) | + MLflow (OpenMetadata pode ficar parado) | a medir |
 
 **Execução em série (decisão de 2026-11-11):** com 2 CPUs, nada de paralelismo por omissão. `max_active_runs=1` nos DAGs
@@ -577,19 +577,12 @@ O registo do dia a dia (o que se fez, medições, incidentes) está em [`docs/di
 objetivos, as fases e os seus DoD. O estado de cada fase está no seu cabeçalho (secção 8) e o de cada decisão no
 [índice dos ADRs](adr/README.md).
 
-A seguir (atualizado a 10-12, avaliação independente "10-12b"):
-1. As avaliações de 08-12 e 10-12: corrigidas no `b52f4df` (exceto o que precisa de decisão ou de infraestrutura). A de
-   10-12b (relatório nas notas da sessão): correções no disco, por rever — compare-and-set do `LATEST_STABLE` (M4),
-   `python -m ml.registry seal` para os modelos sem sha256, verificação do índice dos ADRs nos testes, README honesto
-   sobre o G1 (o bronze não tem hook), e a `industrial-ui` a ler o modbus real (ver o README dela).
-2. **Por implantar:** o `b52f4df` (ADR-031, a reparação do bronze atrasado; o registo do ML só trata "não existe" como
-   "sem modelo") não está em produção. A plataforma ainda fixa as DAGs e a imagem no `84a1d6d`
-   (`platform/airflow/values.yaml`: `tracking_ref` e `MODBUS_PIPELINES_IMAGE`). Promover depois de o Stéphane rever.
-3. Rotação do repositório lakeFS (ADR-021) antes de 1-1-2027: o script, o `lake.env` e as variáveis por ConfigMap já
-   estão na plataforma (`84adb0c`) e na Oracle (`a71f292`). Falta: o ensaio completo cronometrado com o runbook exato,
-   a chave de leitura do `lake-2027` em dezembro e a rotação a 1-1-2027 (runbook da plataforma).
-4. Esperas: semana de memória do Superset (até 12-12, fecha a Fase 7); validação do ML ao vivo (até ~05-01-2027, fecha
-   a Fase 8).
-5. Decisões pendentes do Stéphane: ADR-030 (identidades no lakeFS: A ou B). O ADR-031 foi aceite a 10-12 e a
-   interface própria (ADR-029) está decidida e em curso.
-6. No fim: revisão de código e atualização do livro.
+A seguir (atualizado a 20-12):
+1. **Esperas:** validação do ML ao vivo até ~05-01-2027 (fecha a Fase 8); antes disso, `python -m ml.registry seal` na
+   Oracle (Stéphane) e depois `ML_REQUIRE_SHA256=1`.
+2. **Com data marcada (operação, não fases):** rotação do repositório lakeFS a 1-1-2027 (ADR-021; tudo preparado e
+   ensaiado); `delete-old industrial-lake` a partir de ~31-01-2027 (30 dias depois, o script recusa antes);
+   `SILVER_APPLY` ~fevereiro de 2027 (ADR-019: a silver só começa a sair aos 92 dias, ~23-02; ligar depois de rever o
+   primeiro relatório com dias a sair).
+3. **Aceite sem mais trabalho:** a reconstrução da Oracle numa VM nova (só `terraform plan`).
+4. **No fim:** revisão de código e atualização do livro; as perguntas da §11 (fechar as que já não interessam).

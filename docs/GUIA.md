@@ -9,18 +9,32 @@ Se uma palavra for nova, está explicada no glossário (secção 9).
 
 Uma **fábrica simulada** produz leituras de sensores (pressão, temperatura, vibração…).
 Essas leituras são **traduzidas, guardadas, limpas e analisadas**, até acabarem num
-dashboard e num modelo que prevê avarias. Tudo corre **no teu Mac**, sem a nuvem.
+dashboard e num modelo que prevê avarias. Corre em dois sítios iguais: o cluster local (no teu Mac) e a produção
+na Oracle (grátis), os dois geridos a partir do git.
+
+> **Nota (atualizado a 20-12):** este guia foi escrito no início (Fases 0 a 2). Cada fase seguinte tem o seu guia,
+> escrito para a perceberes como se a tivesses feito tu: o problema, as opções, porque se escolheu, como se provou e o
+> que correu mal. Lê-os por ordem.
 
 O trabalho está dividido em fases (ver `docs/PLAN.md`):
 
-| Fase | O que é | Estado |
-|---|---|---|
-| 0 | A base: Kubernetes, base de dados, armazenamento, lakeFS | ✅ |
-| 1 | O simulador Modbus (as máquinas) | ✅ |
-| 2 | O gateway OPC UA (o tradutor) | ✅ |
-| (extra) | Argo CD: o git passa a mandar no cluster | ✅ |
-| 3 | Ingestão: ir buscar os dados e guardá-los sem perder nada | **a seguir** |
-| 4 a 8 | Limpeza, qualidade, versões, dashboard, machine learning | por fazer |
+| Fase | O que é | Estado | Guia |
+|---|---|---|---|
+| 0 | A base: Kubernetes, base de dados, armazenamento, lakeFS | ✅ | este |
+| 1 | O simulador Modbus (as máquinas) | ✅ | este |
+| 2 | O gateway OPC UA (o tradutor) | ✅ | este |
+| (extra) | Argo CD: o git passa a mandar no cluster | ✅ | este |
+| 3 | Ingestão: ir buscar os dados e guardá-los sem perder nada | ✅ | [`guia-fase3.md`](guia-fase3.md) |
+| 4 | Silver e Airflow: limpar e organizar à hora | ✅ | [`guia-fase4.md`](guia-fase4.md) |
+| 5 | Gates de qualidade e imposição no lakeFS | ✅ | [`guia-fase5.md`](guia-fase5.md) |
+| 6 | Gold, G3 e releases (números de negócio com versão e rollback) | ✅ | [`guia-fase6.md`](guia-fase6.md) |
+| 7 | BI e dashboard live (Grafana < 5 s, Superset) | ✅ | [`guia-fase7.md`](guia-fase7.md) |
+| 8 | ML de séries temporais | 🟡 validação ao vivo até ~5-1-2027 | [`guia-fase8.md`](guia-fase8.md) |
+| 9 | Endurecer e provar que se reconstrói | ✅ (2 pontos não ensaiados, escritos) | [`guia-fase9.md`](guia-fase9.md) |
+| 10 | A interface própria | 🟡 falta o teu teste final | [`guia-fase10.md`](guia-fase10.md) |
+
+A plataforma por baixo (Kubernetes, Argo CD, cofre, rede, custos) tem o seu livro (`livro-plataforma.html`) e o seu
+guia do código (`guia-codigo-plataforma.html`).
 
 👉 **Imagem 2**: o caminho dos dados, com o que está feito a verde.
 

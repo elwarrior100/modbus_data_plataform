@@ -85,7 +85,7 @@ table.map td:first-child{font-family:var(--font-code);font-size:13px;white-space
 <div class="wrap">
 <nav id="nav">
   <h1>Guia do código da plataforma</h1>
-  <div class="sub">Repositório <code>platform</code>, explicado do zero. Partes 1 e 2 de 6.</div>
+  <div class="sub">Repositório <code>platform</code>, explicado do zero. 10 partes, 54 lições (atualizado a 20-12).</div>
   <div id="navlinks"></div>
   <div class="part">A seguir</div>
   <div class="soon">Parte 3 · As fechaduras (admissão, rede, projetos)</div>
@@ -105,7 +105,7 @@ table.map td:first-child{font-family:var(--font-code);font-size:13px;white-space
   <div class="simple"><b>Em português simples</b>A ideia com uma analogia do dia a dia, sem termos técnicos.</div>
   <p>Depois o <b>código, linha a linha</b>: as linhas com número verde têm uma nota. E no fim:</p>
   <div class="whatif"><b>E se isto não existisse?</b>O que correria mal, porque é assim que se percebe para que serve uma coisa.</div>
-  <p>Fecha cada lição com as perguntas (a resposta abre-se ao carregar) e marca <i>Percebi</i>: fica guardado neste browser.</p>
+  <p>Fecha cada lição com as perguntas: escolhe uma das opções; se acertares, abre-se a explicação completa (também a podes abrir carregando na pergunta). Depois marca <i>Percebi</i>: fica guardado neste browser.</p>
   <p>Ordem recomendada: segue as lições pela ordem. Cada uma usa a anterior.</p>
 </section>
 
@@ -2456,10 +2456,364 @@ spec:
   <label class="got"><input type="checkbox" data-done="l46"> Percebi esta lição</label>
 </section>
 
+<section class="lesson" id="l47" data-title="A janela do OpenMetadata" data-part="10">
+  <div class="kicker">Lição 47</div>
+  <h2>Desligar a horas: a janela do OpenMetadata</h2>
+  <div class="simple"><b>Em português simples</b>O OpenMetadata e o OpenSearch gastam ~2 GiB o dia inteiro, para um catálogo que só se escreve uma vez por noite. Um <b>CronJob</b> corre de 5 em 5 minutos e decide: dentro da janela (02:50–03:25 UTC) ou com um <code>om.sh up</code> ainda válido, liga-os; fora disso, desliga-os. Com as permissões mínimas: só pode ver e escalar <b>estes dois objetos, pelo nome</b>.</div>
+  <div class="file">platform/k8s/openmetadata-window/openmetadata-window.yaml</div>
+  <div class="codebox" data-code="c-l47" data-notes="n-c-l47"></div>
+<script type="text/plain" id="c-l47"># OpenMetadata only in a nightly window (modbus ADR-026, P2a). OpenMetadata and OpenSearch hold ~2.1 GiB on the 12 GB
+# Oracle node all day for a catalog that is written once a night. Every 5 minutes this job decides whether they should
+# run, and scales them:
+#   up   inside the window (UTC, env below), or while `scripts/om.sh up` has left an expiry annotation in the future
+#        (platform/openmetadata-up-until on the openmetadata Deployment): OpenSearch first, waits for it Ready, then
+#        OpenMetadata;
+#   down otherwise: OpenMetadata first, then OpenSearch. An expired annotation is removed, so a forgotten `om.sh up`
+#        goes down on its own.
+# Argo CD ignores the replicas of these two (ignoreDifferences + RespectIgnoreDifferences in their applications), so it
+# neither undoes the scaling nor reports it as a difference. Scaling to 0 keeps OpenSearch's volume (the PVC stays).
+# Image: the pinned oci-cli image already used by the ops jobs, only for its Python (the official kubectl image has no
+# shell to hold this logic). Permissions: get and scale these two objects by name, and patch the Deployment's
+# annotation; nothing else. Egress: the API server only (egress-allowlists.yaml already allows it in this namespace).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+automountServiceAccountToken: false     # mounted only into the job's pod (below)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [openmetadata]
+    verbs: [get, patch]                  # patch: only to remove an expired om.sh annotation
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    resourceNames: [opensearch]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale, statefulsets/scale]
+    resourceNames: [openmetadata, opensearch]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openmetadata-window
+  namespace: openmetadata
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: openmetadata-window}
+subjects:</script>
+<script type="application/json" id="n-c-l47">[[1, "O porquê, primeiro: ~2,1 GiB todo o dia para algo usado uma vez por noite."], [4, "Liga o OpenSearch primeiro e espera por ele: o OpenMetadata precisa dele para arrancar."], [7, "Desliga pela ordem inversa. Um <code>om.sh up</code> esquecido expira sozinho."], [9, "Sem isto, o Argo CD (selfHeal) voltava a ligá-los minutos depois. É o truque que faz a janela funcionar."], [19, "O token do Kubernetes só entra no pod do job, não em todos os pods que usem esta conta."], [29, "Privilégio mínimo: só <b>este</b> Deployment, pelo nome."], [36, "Pode mudar o número de réplicas, e mais nada (nem a imagem, nem a configuração)."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>O nó ficava ~2,6 GiB mais cheio o dia todo (74 % em vez de 49 %) e não havia espaço para o Superset nem para a interface própria.</div>
+  <details class="q"><summary>Pergunta: Porque é que se usou a imagem do <code>oci-cli</code> e não a imagem oficial do <code>kubectl</code>?</summary><p>A imagem oficial do <code>kubectl</code> não tem shell nem Python para guardar a lógica (janela, validade, ordem). A do <code>oci-cli</code> já estava fixada por digest para os jobs de <code>ops</code> e traz Python: fala diretamente com a API do Kubernetes.</p></details>
+  <label class="got"><input type="checkbox" data-done="l47"> Percebi esta lição</label>
+</section>
+
+<section class="lesson" id="l48" data-title="O dashboard como código" data-part="10">
+  <div class="kicker">Lição 48</div>
+  <h2>O dashboard do Superset como código (um Job PostSync)</h2>
+  <div class="simple"><b>Em português simples</b>O dashboard executivo não é desenhado à mão no Superset. Está no git, exportado em YAML. Depois de cada sincronização, o Argo CD corre este <b>Job</b> (um <i>hook PostSync</i>), que importa o YAML com o importador do próprio Superset. A password da base nunca está no git: o YAML tem-na mascarada e o Job passa-a a partir do segredo.</div>
+  <div class="file">platform/k8s/superset/import-job.yaml</div>
+  <div class="codebox" data-code="c-l48" data-notes="n-c-l48"></div>
+<script type="text/plain" id="c-l48"># Dashboards as code (modbus ADR-026, C1). After every sync of this application (Argo CD PostSync hook; the previous Job
+# is deleted first, BeforeHookCreation), this Job loads the exported Superset assets from git (ConfigMap
+# superset-assets, generated by kustomization.yaml from assets/) with Superset's own asset importer, which OVERWRITES
+# every object it brings (database, datasets with their metrics, charts, dashboard), matched by uuid. The exported
+# YAML has the database password masked; it is passed here from the Secret (READER_PASSWORD), never stored in git.
+# Objects removed from git are NOT removed from Superset (the importer only adds and overwrites): delete them in the UI.
+# Edit the dashboard in scripts/modbus-superset-dashboard.py (build in the local Superset, export, commit).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: superset-import
+  namespace: superset
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app: superset-import}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: superset
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: import
+          image: ghcr.io/elwarrior100/superset:459e6209ff5abcaa831c56dd4c70933b29479cfc@sha256:599c18a70b8a565fade3e8678f4a92594bbadb191317112ec70328c029c8928f
+          command: [python, -c]
+          args:
+            - |
+              import os
+              from pathlib import Path
+              from superset.app import create_app
+              app = create_app()
+              with app.app_context():
+                  from flask import g
+                  from superset import security_manager
+                  from superset.commands.importers.v1.assets import ImportAssetsCommand
+                  g.user = security_manager.find_user(username="admin")
+                  # ConfigMap keys cannot hold "/": the generator writes "databases__x.yaml" for "databases/x.yaml"
+                  contents = {f.name.replace("__", "/"): f.read_text() for f in Path("/assets").iterdir()
+                              if f.name.endswith(".yaml")}
+                  passwords = {path: os.environ["READER_PASSWORD"] for path in contents if path.startswith("databases/")}
+                  ImportAssetsCommand(contents, passwords=passwords).run()
+                  print(f"imported {len(contents)} files: " + ", ".join(sorted(contents)))
+          envFrom: [{secretRef: {name: superset}}]</script>
+<script type="application/json" id="n-c-l48">[[1, "A ideia: o dashboard vive no git, como o resto."], [3, "Importar duas vezes não duplica: os objetos casam pelo <b>uuid</b> e são sobrescritos."], [5, "O segredo nunca entra no git; chega pelo Secret no momento de importar."], [6, "Limite honesto: apagar do git não apaga do Superset. Está escrito para não surpreender."], [14, "Corre <b>depois</b> de o Argo CD aplicar o resto da app (o Superset já existe)."], [2, "Apaga o Job anterior antes de criar o novo (um Job não se pode reexecutar)."], [31, "A imagem é a nossa, fixada por digest."], [44, "Pormenor real: uma chave de ConfigMap não pode ter <code>/</code>; o gerador troca por <code>__</code>."], [48, "O importador oficial do Superset, com a password do segredo."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>O dashboard existia só na base do Superset de um cluster. Numa reconstrução (Fase 9) perdia-se, e ninguém saberia que métrica mudou nem quando.</div>
+  <details class="q"><summary>Pergunta: O que é que a CI verifica nestes ficheiros, e porquê?</summary><p>Que nenhuma password ficou por mascarar no YAML exportado (falha a build se encontrar uma). O export do Superset pode escrever a password em claro; sem esta verificação, um commit podia publicá-la.</p></details>
+  <label class="got"><input type="checkbox" data-done="l48"> Percebi esta lição</label>
+</section>
+
+<section class="lesson" id="l49" data-title="O modo de restauro" data-part="10">
+  <div class="kicker">Lição 49</div>
+  <h2>Parar uma plataforma GitOps: o modo de restauro</h2>
+  <div class="simple"><b>Em português simples</b>Para restaurar bases e o lake, nada pode estar a escrever. Mas com o Argo CD, "pôr o writer a 0" dura minutos: o <i>selfHeal</i> repõe-no. Este script pausa primeiro quem repõe (o <code>root</code>, o <b>modelo</b> dos ApplicationSets e cada aplicação) e só depois põe os escritores a 0. O <code>check</code> é a definição única de "nada escreve", e falha para o lado seguro: qualquer erro conta como "não está parado".</div>
+  <div class="file">scripts/restore-mode.sh</div>
+  <div class="codebox" data-code="c-l49" data-notes="n-c-l49"></div>
+<script type="text/plain" id="c-l49">#!/usr/bin/env bash
+# Restore mode (modbus ADR-028): nothing writes while databases and the lake are restored, and Argo CD does not undo it.
+#   ./scripts/restore-mode.sh on     pause Argo CD auto-sync (the root app first, then every app), then scale to 0 what
+#                                    writes: the ingest writer and collector, Airflow's scheduler and DAG processor
+#                                    (no DAG runs), lakeFS, Superset, OpenMetadata. Postgres and SeaweedFS stay up.
+#   ./scripts/restore-mode.sh off    turn the root app's auto-sync back on: it re-applies every Application from git
+#                                    (with selfHeal), and each app puts its replicas back. Nothing else to undo by hand.
+#   ./scripts/restore-mode.sh status what is paused and what is scaled down
+#   ./scripts/restore-mode.sh check  exit 0 only if restore mode is completely on: no Application auto-syncs, every
+#                                    writer below that exists has 0 replicas wanted AND 0 pods left, and no Airflow task
+#                                    pod is still running. Any kubectl error counts as "not on" (fails closed). The
+#                                    restore scripts call it: it is the one definition of "nothing writes".
+# Why: every app has selfHeal, so a plain `kubectl scale` is reverted within minutes, and on a NEW cluster the DAGs
+# start unpaused: Airflow and the writer would write into an empty lake before the restore. Why the root app first: it
+# owns the Application and ApplicationSet objects, and while it auto-syncs it puts back the auto-sync this script removes
+# from them; ApplicationSets regenerate their apps from a template, so the template loses auto-sync too.
+# Uses the cluster of $KUBECONFIG (the local one by default), like every other script.
+set -euo pipefail
+export KUBECONFIG="${KUBECONFIG:-$HOME/.lima/industrial/copied-from-guest/kubeconfig.yaml}"
+# shellcheck source=scripts/lib.sh
+. "$(dirname "$0")/lib.sh"; show_target
+
+# namespace/deployment: what writes to Postgres or the lake (only those that exist in this cluster are touched)
+WRITERS="ingest/writer ingest/collector airflow/airflow-scheduler airflow/airflow-dag-processor data/lakefs superset/superset openmetadata/openmetadata"
+# (…)
+case "${1:-}" in
+  on)
+    kubectl -n argocd patch application root --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+    # the project apps (ingest, ot, ...) come from ApplicationSets: their controller re-applies the template, auto-sync
+    # included, so the template loses it too (the root app puts it back from git on `off`)
+    for s in $(kubectl -n argocd get applicationsets -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do
+      kubectl -n argocd patch applicationset "$s" --type json \
+        -p '[{"op":"remove","path":"/spec/template/spec/syncPolicy/automated"}]' >/dev/null 2>&1 || true
+    done
+    for a in $(apps); do
+      kubectl -n argocd patch application "$a" --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}' >/dev/null
+    done
+    echo "Argo CD auto-sync paused on $(apps | wc -l | tr -d ' ') applications"
+    for w in $WRITERS; do
+      ns=${w%/*}; d=${w#*/}
+      if kubectl -n "$ns" get deployment "$d" >/dev/null 2>&1; then
+        kubectl -n "$ns" scale deployment "$d" --replicas=0 >/dev/null && echo "scaled to 0: $w"
+      fi
+    done
+    for w in $WRITERS; do</script>
+<script type="application/json" id="n-c-l49">[[2, "O objetivo numa linha: nada escreve, e o Argo CD não o desfaz."], [9, "Os scripts de restauro chamam isto antes de começar: uma só definição de \"seguro\"."], [11, "Falhar para o lado seguro: se não consegue verificar, diz que não é seguro."], [13, "O porquê de tudo: um <code>kubectl scale</code> simples é desfeito em minutos."], [24, "Quem escreve no Postgres ou no lake. O Postgres e o SeaweedFS ficam ligados (são o destino do restauro)."], [28, "Primeiro o <code>root</code>: é ele que repõe a configuração das outras aplicações."], [31, "Depois o <b>modelo</b> dos ApplicationSets: senão regenerava as apps filhas com auto-sync (o 1.º ensaio viu o writer voltar a 1)."], [42, "Só no fim, com ninguém a repor, põe os escritores a 0."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>Numa VM nova, o Airflow e o writer escreveriam num lake vazio antes do restauro, e qualquer <code>scale 0</code> era desfeito. O restauro misturava dados novos com os restaurados.</div>
+  <details class="q"><summary>Pergunta: Como se sai do modo de restauro, e porque basta uma linha?</summary><p><code>restore-mode.sh off</code> volta a ligar o auto-sync do <code>root</code>. O <code>root</code> reaplica todas as Applications e o modelo do ApplicationSet a partir do git, e cada app repõe as suas réplicas. O git é a verdade: não há nada para desfazer à mão.</p></details>
+  <label class="got"><input type="checkbox" data-done="l49"> Percebi esta lição</label>
+</section>
+
+<section class="lesson" id="l50" data-title="O Argo CD que não desiste" data-part="10">
+  <div class="kicker">Lição 50</div>
+  <h2>O Argo CD que não desiste: syncPolicy.retry</h2>
+  <div class="simple"><b>Em português simples</b>No ensaio de reconstrução, as aplicações dos segredos falharam enquanto o webhook do External Secrets ainda esperava pela sua imagem; o Argo CD esgotou as tentativas e parou. Foi preciso um sync à mão. Agora todas as aplicações tentam <b>15 vezes</b>, com espera a dobrar de 30 s até 10 min (~2 h no total).</div>
+  <div class="file">envs/oracle/root-app.yaml</div>
+  <div class="codebox" data-code="c-l50" data-notes="n-c-l50"></div>
+<script type="text/plain" id="c-l50"># Root application (app-of-apps) for the oracle cluster. envs/oracle/apps is a Kustomization: the shared
+# applications (platform/argocd/apps) plus this environment's own. Apply once per cluster:
+#   kubectl apply -f envs/oracle/root-app.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: bootstrap      # platform/argocd/projects/bootstrap.yaml
+  source:
+    repoURL: https://github.com/elwarrior100/platform.git
+    targetRevision: oracle
+    path: envs/oracle/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # a fresh cluster waits ~1 h for images and the External Secrets webhook: keep retrying (ADR-028)
+    retry:
+      limit: 15
+      backoff: {duration: 30s, factor: 2, maxDuration: 10m}</script>
+<script type="application/json" id="n-c-l50">[[1, "A aplicação raiz da Oracle (lição 3)."], [13, "A Oracle segue o branch <code>oracle</code>, avançado pelo <code>promote-oracle.sh</code>."], [22, "O porquê, escrito no sítio: num cluster novo as imagens demoram, e o webhook também."], [24, "15 tentativas…"], [25, "…a começar em 30 s, a dobrar, até 10 min entre tentativas."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>Cada reconstrução teria um passo manual escondido ("força o sync das apps dos segredos"), e o DoD da Fase 9 proíbe exatamente isso.</div>
+  <details class="q"><summary>Pergunta: Porque é que o mesmo <code>retry</code> teve de ir também para o modelo do ApplicationSet?</summary><p>Porque as aplicações dos projetos (<code>ingest</code>, <code>ot</code>, …) são geradas pelo ApplicationSet a partir do modelo. Se o <code>retry</code> estivesse só nas apps escritas à mão, as geradas continuavam a desistir.</p></details>
+  <label class="got"><input type="checkbox" data-done="l50"> Percebi esta lição</label>
+</section>
+
+<section class="lesson" id="l51" data-title="O nome do lake num só sítio" data-part="10">
+  <div class="kicker">Lição 51</div>
+  <h2>O nome do repositório do lake num só sítio (para a rotação anual)</h2>
+  <div class="simple"><b>Em português simples</b>Os metadados do lakeFS nunca se apagam, por isso o repositório muda todos os anos (ADR-021). Para isso ser uma troca e não uma caça ao nome, o nome do repositório e do bucket vivem num só ficheiro, <code>envs/&lt;env&gt;/lake/lake.env</code>. Este kustomization transforma-o num ConfigMap <code>lake-repository</code> em cada namespace que o usa. A CI falha se o nome aparecer escrito noutro sítio.</div>
+  <div class="file">envs/oracle/lake/kustomization.yaml</div>
+  <div class="codebox" data-code="c-l51" data-notes="n-c-l51"></div>
+<script type="text/plain" id="c-l51"># The project's lakeFS repository and its SeaweedFS bucket, for THIS environment: the only place they are written
+# (modbus ADR-021). Every component reads them from the ConfigMap "lake-repository" in its own namespace
+# (env LAKEFS_REPOSITORY, and LAKE_BUCKET where the bucket matters). A rotation (scripts/lakefs-rotate.sh) changes
+# lake.env, nothing else; scripts/check-lake-name.sh (CI) fails the build if the name appears anywhere else.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+generatorOptions:
+  disableNameSuffixHash: true     # a fixed name that manifests can refer to (pods read it when they start)
+  labels: {platform/lake-config: "true"}
+configMapGenerator:
+  - {name: lake-repository, namespace: ingest, envs: [lake.env]}     # the bronze writer
+  - {name: lake-repository, namespace: airflow, envs: [lake.env]}    # the DAG task pods
+  - {name: lake-repository, namespace: data, envs: [lake.env]}       # the weekly lakeFS GC; scripts read it from here
+  - {name: lake-repository, namespace: ops, envs: [lake.env]}        # freshness checks and the daily restore drill
+  - {name: lake-repository, namespace: backup, envs: [lake.env]}     # the nightly lake copy (lake-sync)</script>
+<script type="application/json" id="n-c-l51">[[1, "A regra: um só sítio. A rotação muda este ficheiro e mais nada."], [4, "A CI protege a regra: o nome escrito noutro sítio parte a build."], [8, "Um nome fixo para os manifests poderem referi-lo (sem o sufixo aleatório do Kustomize)."], [11, "O writer do bronze."], [12, "As tarefas das DAGs."], [13, "A GC semanal do lakeFS."], [15, "A cópia noturna do lake."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>O nome <code>industrial-lake</code> estaria espalhado por manifests, scripts e jobs. A primeira rotação (1-1-2027) seria esquecer um sítio e ter um componente a escrever no repositório antigo.</div>
+  <details class="q"><summary>Pergunta: O que faz o <code>lakefs-rotate.sh rotate</code> sem <code>--apply</code>?</summary><p>Um ensaio a seco: mede o tamanho real do repositório antigo, verifica que o novo e o bucket não existem, que há disco para a cópia e que o <code>lake.env</code> ainda tem o nome antigo, e mostra o que faria. Só com <code>--apply</code> pausa, cria o repositório novo, copia o <code>main</code> dentro do SeaweedFS (sem pedidos ao Object Storage) e protege o antigo.</p></details>
+  <label class="got"><input type="checkbox" data-done="l51"> Percebi esta lição</label>
+</section>
+
+<section class="lesson" id="l52" data-title="Um projeto pequeno e fechado" data-part="10">
+  <div class="kicker">Lição 52</div>
+  <h2>A interface própria: um projeto pequeno e fechado</h2>
+  <div class="simple"><b>Em português simples</b>A <code>industrial-ui</code> (Fase 10) é um projeto novo na plataforma. Repara em quantas fechaduras tem um pod tão simples: corre sem root, com o disco só de leitura, sem capacidades, sem token do Kubernetes, imagem fixada por digest, e lê o Postgres com um papel próprio só de leitura.</div>
+  <div class="file">projects/industrial-ui/k8s/dashboard/ui.yaml</div>
+  <div class="codebox" data-code="c-l52" data-notes="n-c-l52"></div>
+<script type="text/plain" id="c-l52"># industrial-ui (modbus ADR-029, Phase 10): the factory's own page. One container: FastAPI (read-only API + SSE live
+# stream) that also serves the built React page. It reads Postgres only, with its own role ui_reader (gold and ml in
+# serving, live.readings in ingest; scripts/bootstrap-postgres-serving.sh), never another component's key.
+# Measured at ~59 MiB; the limit is 256 MiB (the budget of ADR-029).
+# The image comes from github.com/elwarrior100/industrial-ui (CI: tag = commit, pinned by digest here).
+# Oracle: https://industrial.taila669aa.ts.net (Ingress in envs/oracle/ingress, Tailscale Service svc:industrial); locally: kubectl port-forward.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ui
+  namespace: dashboard
+  labels: {app: ui}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ui}}
+  template:
+    metadata:
+      labels: {app: ui}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:            # the image's user (uid/gid 10001, Dockerfile of industrial-ui)
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ui
+          image: ghcr.io/elwarrior100/industrial-ui:bbabbe1810bfbec7df61210af2048c21fd5cf8c1@sha256:a9b966a82fd1196201692343970a1fe888207ff43bcfac48e05884480f3073aa
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          envFrom:
+            - secretRef: {name: ui-reader}      # SERVING_DSN and LIVE_DSN, built from the vault (secrets.yaml)
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 60
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}</script>
+<script type="application/json" id="n-c-l52">[[1, "O que é e porque existe: a página da fábrica, em vez do Grafana para o utilizador final."], [2, "Lê só o que precisa, com um papel seu: nunca a chave de outro componente."], [4, "Medido, não estimado; o limite é o orçamento do ADR-029."], [20, "A página não fala com o Kubernetes: não recebe token."], [22, "O kubelet recusa arrancá-la como root."], [28, "Fixada por digest: corre sempre os mesmos bytes."], [33, "Não pode escrever no disco (só no <code>/tmp</code>, limitado a 16 Mi)."], [36, "Os DSN vêm do cofre (ExternalSecret), nunca do git."], [46, "O teto de memória combinado no ADR-029."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>Uma página exposta a pessoas, com root, disco gravável, um token do Kubernetes e uma chave de escrita, seria o caminho mais curto de um bug no browser até aos dados.</div>
+  <details class="q"><summary>Pergunta: Porque é que a interface tem o seu próprio repositório, e não vive dentro do modbus?</summary><p>Para depender do modbus só por um contrato (as vistas do Postgres), nunca pelo código. Se o modbus mudar uma vista, o teste de contrato da UI parte; e a plataforma trata-a como um projeto como outro qualquer.</p></details>
+  <label class="got"><input type="checkbox" data-done="l52"> Percebi esta lição</label>
+</section>
+
+<section class="lesson" id="l53" data-title="O endurecimento que partiu a GC" data-part="10">
+  <div class="kicker">Lição 53</div>
+  <h2>O endurecimento que partiu a GC (e a pasta que faltava)</h2>
+  <div class="simple"><b>Em português simples</b>No endurecimento de dezembro, o lakeFS passou a ter o disco de raiz <b>só de leitura</b>. Arrancou bem e serviu bem. Semanas depois, a GC semanal falhou: o lakeFS escreve uma base temporária (<code>gc.db</code>) na sua pasta de trabalho, e a raiz já não aceitava escritas. A correção é uma pasta de trabalho própria, num <code>emptyDir</code>.</div>
+  <div class="file">platform/k8s/lakefs/lakefs.yaml</div>
+  <div class="codebox" data-code="c-l53" data-notes="n-c-l53"></div>
+<script type="text/plain" id="c-l53">      # Security (2026-12-09, I7): the image already runs as lakefs (uid 100, gid 101); said here so the kubelet refuses
+      # to start it as root if a future image changes that. The root filesystem is read-only: lakeFS only writes its
+      # on-disk metadata cache (~/lakefs/data/cache, bounded by LAKEFS_COMMITTED_LOCAL_CACHE_SIZE_BYTES below) and
+      # temporary files, each on its own emptyDir. The cache was already lost on every restart (container layer).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: lakefs
+          image: treeverse/lakefs:1.86.0@sha256:fb7a0d90f77e3f893e8b8c6f3be131c090f6f0160c2d6c7784c4378cf7e66ea1   # pinned by digest, same build on both clusters
+          args: ["run"]
+          # lakeFS writes temporary files in its WORKING directory too: the GC's "prepare commits" step opens a local
+          # KV store "gc.db" there. With the read-only root it failed ("Error Creating Dir: gc.db", GC of 13-12): the
+          # working directory is now its own emptyDir.
+          workingDir: /home/lakefs/work
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+# (…)
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: cache
+              mountPath: /home/lakefs/lakefs
+            - name: tmp
+              mountPath: /tmp
+            - name: work
+              mountPath: /home/lakefs/work
+      volumes:
+        - name: cache
+          emptyDir: {sizeLimit: 512Mi}     # the cache is capped at 100 MiB; headroom so a burst never evicts the pod
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        - name: work
+          emptyDir: {sizeLimit: 512Mi}     # gc.db: the map of commits for one GC run (a few MB a year of commits)</script>
+<script type="application/json" id="n-c-l53">[[1, "O endurecimento: sem root, disco só de leitura."], [4, "Cada sítio onde o lakeFS escreve ganhou uma pasta própria…"], [13, "Fixado por digest: a mesma build nos dois clusters."], [15, "…mas faltava uma: a pasta de trabalho. A GC só a usa uma vez por semana."], [18, "A correção: a pasta de trabalho passa a ser um volume gravável."], [21, "A raiz continua só de leitura: a segurança ficou, só se abriu o que era preciso."], [39, "O tamanho pensado: uns MB por ano de commits."]]</script>
+  <div class="whatif"><b>E se isto não existisse?</b>A GC deixava de apagar dados, o lake crescia sem limite e o alarme da GC ficava vermelho todas as semanas até alguém perceber porquê.</div>
+  <details class="q"><summary>Pergunta: Que mudança de processo tiras deste incidente?</summary><p>Depois de endurecer um serviço, corre à mão também os trabalhos raros que ele faz (a GC semanal, os ensaios, a rotação), e não só o arranque. Uma falha que só aparece uma vez por semana passa despercebida a quem só testa o arranque.</p></details>
+  <label class="got"><input type="checkbox" data-done="l53"> Percebi esta lição</label>
+</section>
+
 <section class="lesson" id="lnext" data-title="Fim do guia">
   <div class="kicker">Fim do guia</div>
   <h2>Chegaste ao fim</h2>
-  <p>As nove partes cobrem a plataforma inteira:</p>
+  <p>As dez partes cobrem a plataforma inteira:</p>
   <ul>
     <li><b>como as coisas chegam ao cluster</b> (Parte 1);</li>
     <li><b>quem guarda os dados</b> (2);</li>
@@ -2469,7 +2823,8 @@ spec:
     <li><b>os backups e a prova de que servem</b> (6);</li>
     <li><b>os serviços</b> (7);</li>
     <li><b>o inspetor e as ferramentas</b> (8);</li>
-    <li><b>como um projeto vive na plataforma</b> (9).</li>
+    <li><b>como um projeto vive na plataforma</b> (9);</li>
+    <li><b>o que as Fases 6 a 10 acrescentaram</b>: ligar a horas, dashboards como código, parar e reconstruir, o nome do lake num só sítio, um projeto novo fechado, e um endurecimento que partiu a GC (10).</li>
   </ul>
   <p>Para cada ficheiro há um "porquê" no próprio código (os comentários) e, para cada decisão maior, um ADR no repositório do projeto. Quando quiseres testar se percebeste, pede-me um exame com cenários: "o que fazes se…".</p>
 </section>
@@ -2488,7 +2843,7 @@ spec:
   });
   // nav
   const nav = document.getElementById("navlinks");
-  const parts = {"1": "Parte 1 · Os alicerces", "2": "Parte 2 · Os dados", "3": "Parte 3 · A carteira e a saúde", "4": "Parte 4 · As fechaduras", "5": "Parte 5 · A Oracle em Terraform", "6": "Parte 6 · Backups e ensaios", "7": "Parte 7 · Os serviços", "8": "Parte 8 · O CI e os scripts", "9": "Parte 9 · O projeto na plataforma"};
+  const parts = {"1": "Parte 1 · Os alicerces", "2": "Parte 2 · Os dados", "3": "Parte 3 · A carteira e a saúde", "4": "Parte 4 · As fechaduras", "5": "Parte 5 · A Oracle em Terraform", "6": "Parte 6 · Backups e ensaios", "7": "Parte 7 · Os serviços", "8": "Parte 8 · O CI e os scripts", "9": "Parte 9 · O projeto na plataforma", "10": "Parte 10 · Do projeto ao produto (Fases 6 a 10)"};
   let lastPart = null;
   document.querySelectorAll("section.lesson").forEach((s, i) => {
     if (s.id === "lnext") return;
@@ -2543,5 +2898,44 @@ spec:
   });
 })();
 </script>
+<!-- MC:start -->
+<style>
+.mc { display: grid; gap: 6px; margin: 6px 0 14px; }
+.mc button { text-align: left; font: inherit; font-size: 15px; line-height: 1.4; padding: 7px 12px; border: 1px solid var(--line, #ccc); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+.mc button:hover:not(:disabled) { border-color: currentColor; }
+.mc button.ok { border-color: #2f8a4a; background: rgba(47,138,74,.14); }
+.mc button.no { border-color: #b4463b; background: rgba(180,70,59,.10); text-decoration: line-through; opacity: .75; cursor: default; }
+.mc .fb { font-size: 13px; min-height: 1em; }
+.mc .fb.ok { color: #2f8a4a; } .mc .fb.no { color: #b4463b; }
+</style>
+<script type="application/json" id="mc-data">[["Em envs/oracle/backup/, na networkpolicy.yaml desse namespace", "Em platform/k8s/postgres/", "No terraform/", "Em projects/modbus/k8s/ingest/"], ["Não: o Argo CD só aplica o que está dentro do Kubernetes; o Terraform corre-se à mão", "Sim, como qualquer outra pasta", "Sim, mas só na Oracle", "Só o terraform plan"], ["O Argo CD vê a diferença e repõe o que está no git (selfHeal)", "Fica assim até ao próximo reinício", "O Argo CD apaga a aplicação", "O git é atualizado sozinho"], ["Os proxies dele correm privilegiados, e a plataforma recusa pods privilegiados", "Porque é pago", "Porque não funciona em arm64", "Porque não suporta HTTPS"], ["Para nada chegar à Oracle sem ter corrido primeiro no Mac", "Porque a Oracle não tem acesso ao GitHub", "Porque o main é privado", "Por ser mais rápido"], ["targetRevision: main e path: envs/local/apps", "A imagem de todas as aplicações", "O endereço do cofre", "Nada, são ficheiros iguais"], ["Vivia no projeto bootstrap, que era criado por ela própria; num cluster vazio o projeto ainda não existia", "Faltava memória ao cluster", "O git estava privado", "A versão do Argo CD era antiga"], ["Na mesma ida que as aplicações; sem ordem, algumas nasciam antes do projeto e ficavam inválidas uns minutos", "À mão, antes de instalar o Argo CD", "Pelo Terraform", "Nunca: não são precisos"], ["Crias envs/oracle/apps/<nome>.yaml e juntas uma linha em resources", "Num ficheiro em platform/ com uma condição", "Com kubectl apply na Oracle", "No main, com uma etiqueta 'oracle'"], ["O lake do Mac perdeu metadados de alguns commits; a GC precisa da história toda", "O Mac não tem espaço", "A GC é paga", "O Mac não tem lakeFS"], ["A raiz só gere fichas de aplicações; esta gere bases de dados, onde apagar é irreversível", "Por engano", "Porque o prune é mais lento nas bases", "Porque esta não tem recursos"], ["A admissão recusa namespaces sem revisão de rede; primeiro as regras, depois a etiqueta", "Falta memória ao nó", "O namespace tem de começar por 'proj-'", "O Argo CD apaga-o"], ["Não está na lista de propósito: tem a sua regra, só metadados e as faixas dos serviços Oracle", "Está bloqueado e não faz backups", "Usa a rede do nó", "Tem acesso livre a tudo"], ["O kube-router demora uns segundos a pôr o pod novo nas regras", "O DNS está lento", "O Postgres está ocupado", "A imagem ainda está a descarregar"], ["vault-get.sh ... | pbcopy: o script só escreve para um tubo, nunca para o ecrã", "kubectl get secret -o yaml", "Abrir a consola da Oracle", "Está no git, cifrada"], ["Não: o script fez o que devia; a mudança era demasiado grande de uma vez para 2 CPUs", "Sim, apagava o k3s", "Sim, faltava o --dry-run", "Foi um ataque"], ["Os bytes sim, mas sem o caderno não sabes que ficheiro é que versão", "Sim, tudo intacto", "Não, o SeaweedFS apaga-se também", "Sim, o SeaweedFS guarda os commits"], ["Pode custar: ficheiro a ficheiro gastava os 50 000 pedidos grátis em dois dias; agora vai em pacotes", "Nunca: a cópia é grátis", "Custa por GB guardado, só isso", "Só custa no primeiro mês"], ["Passar a memória mata o processo; passar a CPU só o atrasa", "Porque a CPU não se pode limitar", "Por esquecimento", "Porque a memória é mais barata"], ["kubectl exec ao seaweedfs-0 e weed shell com comandos só de leitura", "Abrir a porta 8333 à internet", "Pelo browser do Mac", "Apagar as regras de rede"], ["O lakeFS não guarda nada no pod; o estado está no Postgres e no SeaweedFS", "Porque o lakeFS é mais pequeno", "Porque o Postgres não reinicia", "Porque o lakeFS tem backups próprios"], ["Em hooks dentro do repositório lakeFS (_lakefs_actions/), instalados pelo projeto", "Neste ficheiro, mais abaixo", "No Airflow", "No Argo CD"], ["Criar uma quota só trava gastos; apagá-la solta-os", "A Oracle não deixa", "Por esquecimento", "Para poupar pedidos"], ["Limite a €0,001: a quota foi criada, a VM parou em ~1,5 min e a retoma religou tudo", "Só em simulação no Mac", "Não foi testado", "Com um gasto real de €1"], ["Para correções urgentes com o CI avariado, mas como decisão consciente e escrita", "Para testar mais depressa", "Por compatibilidade antiga", "Para o CI poder promover"], ["Precisava de um canal de envio e de mais um serviço; a Oracle já envia emails de graça", "Não suporta arm64", "É pago", "Não funciona com o Prometheus"], ["Fiabilidade: um pico do OpenMetadata deixava os outros sem ligação ao Postgres", "Mais velocidade nas consultas", "Menos disco", "Nenhum outro"], ["Porque é ela que permite estragar a cópia; uma VM comprometida podia reescrevê-la", "Porque é paga", "Porque não existe", "Porque deixa a VM mais lenta"], ["O job é diário e demora minutos; 2 h de folga evitam falsos alarmes", "Por um erro de contas", "Porque o dia tem 26 horas na Oracle", "Para dar tempo ao email"], ["Quem escreve um pod pode pôr qualquer etiqueta; o namespace é da plataforma", "Porque os pods não aceitam etiquetas", "Por ser mais rápido", "Porque o Kubernetes obriga"], ["Defesa em profundidade: duas fechaduras independentes, e cobre o monitoring com uma exceção estreita", "O baseline não recusa pods privilegiados", "Por duplicação acidental", "Para gastar menos memória"], ["Com uma procura, a regra não consegue ver que segredos vão ser lidos", "É mais lento", "Não funciona no cofre da Oracle", "Gasta mais pedidos"], ["Quem puxa a imagem é o k3s na VM, não o pod", "Por um proxy", "A imagem já está no disco", "Por exceção na regra"], ["Um namespace novo, sem regras de saída, chegaria a tudo; a entrada protege na mesma", "Por redundância sem razão", "Porque as de saída não funcionam", "Porque o Postgres obriga"], ["É a plataforma que escreve as regras de rede e os segredos desses namespaces", "Por engano", "Para o projeto platform correr lá apps", "Porque são partilhados por todos os projetos"], ["As saídas dos pods já são controladas pelas regras de rede; restringir na VM partiria atualizações e Tailscale", "Sim, é perigoso e está por corrigir", "A Oracle não deixa restringir", "Não há saídas"], ["Apagá-lo apagava todos os segredos, incluindo a chave que torna a base do lakeFS legível", "Porque é pago", "Porque a Oracle não deixa", "Por esquecimento"], ["O pacote completo é semanal: até o novo estar escrito, o restauro pode precisar do anterior", "Erro de contas", "Porque a Oracle só aceita números ímpares", "Para poupar dinheiro"], ["A segunda forma disparava uma hora depois de cada sinal; a janela tem de ser maior que o intervalo", "São iguais", "Porque a 1.ª é mais barata", "Porque a 2.ª não existe"], ["Um aviso depende de alguém ler o email a tempo; o corta-custos age sozinho", "Porque o aviso não funciona", "Não é preciso", "Porque o aviso só chega ao fim do mês"], ["A imagem é a origem do disco de arranque e não se troca numa VM existente", "Por causa da rede", "Por causa do preço", "Não recriaria"], ["Se o job morrer a meio, a pasta fica incompleta; sem _COMPLETE, o restauro escolhe a anterior", "Por ordem alfabética", "É o mais pequeno", "Por acaso"], ["Lê o catálogo mais recente, que diz o pacote de cada ficheiro", "Descarrega todos", "Pergunta ao lakeFS", "Por data no nome"], ["O lakeFS guarda credenciais encriptadas na base; sem a mesma chave, a base restaurada não se lê", "Por preguiça", "Porque é mais rápido", "Não é preciso, é só hábito"], ["Apagar é irreversível: primeiro uma pessoa lê a lista, depois apaga-se", "Porque apagar é pago", "Porque não tem permissões", "Porque é mais rápida"], ["O CI, sempre que algo em images/ muda: ARM, Trivy e publica; revê às segundas", "Tu, à mão no Mac", "A Oracle", "O Argo CD"], ["O chart vem do repositório do Airflow e as opções do nosso: duas mudanças independentes", "Por limite de tamanho", "Por acaso", "Porque o Helm obriga"], ["Para a DAG nunca chamar código que a imagem ainda não tem, ou o contrário", "Por estética", "Porque o Airflow obriga", "Para poupar espaço"], ["O Airflow próprio seria mais um serviço pesado sempre ligado; um Job nasce e desaparece", "Porque o Airflow não funciona com o OpenMetadata", "Por ser mais seguro", "Por ser mais rápido"], ["O Prometheus vive na VM: se ela morre, ele não avisa; a Oracle está fora", "O Prometheus não tem alarmes", "Por ser mais barato", "Por acaso"], ["Nada obrigava a olhar para o CI; agora o promote recusa sem verde", "O CI estava desligado", "O GitHub escondia o vermelho", "Os testes estavam errados"], ["No cluster descartável não há cofre nem dados: prova a ordem e a árvore, não a saúde", "Por ser lento", "Por esquecimento", "Porque os serviços nunca ficam saudáveis"], ["É mais seguro abrir de propósito do que esquecer-se de fechar", "Por erro", "Para poupar memória", "Porque o Kubernetes obriga"], ["Aplica-se o root-app.yaml do ambiente, que cria todas as outras aplicações", "Nada mais", "Reinicia-se a VM", "Corre-se o Terraform"], ["O init podia mexer na configuração local do backend remoto que usas a sério", "Por ser lento", "Por não ter internet", "Por esquecimento"], ["Sobrevive a reinícios: se o writer cair, as amostras esperam lá", "Por ser mais rápido", "Por ser mais barato", "Porque o OPC UA obriga"], ["O OPC UA reenvia o valor atual com o mesmo identificador; sem o original, entrava de novo como duplicado", "Para o gráfico", "Por acaso", "Para poupar memória"], ["Um patch no kustomization da Oracle tirou o auto-sync; os pods pararam-se à mão", "Apagando a aplicação", "Desligando a VM", "Mudando o main"], ["A oficial não tem shell nem Python; a do oci-cli já estava fixada e traz Python", "A oficial é paga", "Por acaso", "A oficial não corre em arm64"], ["Que nenhuma password ficou por mascarar no YAML exportado", "A sintaxe do SQL", "As cores do dashboard", "Nada"], ["restore-mode.sh off religa o auto-sync do root, e o git repõe o resto", "Reinstalar o Argo CD", "Reiniciar a VM", "Editar cada app à mão"], ["As apps dos projetos são geradas pelo ApplicationSet a partir do modelo", "Por estética", "Por duplicação acidental", "Porque o Argo CD obriga"], ["Um ensaio a seco: mede, verifica e mostra o que faria, sem mexer em nada", "Roda o repositório", "Apaga o antigo", "Nada"], ["Para depender do modbus só por um contrato (as vistas), nunca pelo código", "Porque o GitHub limita o tamanho", "Por acaso", "Porque usa outra linguagem"], ["Depois de endurecer um serviço, correr à mão também os trabalhos raros, não só o arranque", "Nunca endurecer", "Desligar a GC", "Testar só em produção"]]</script>
+<script>
+(function () {
+  var MC = JSON.parse(document.getElementById("mc-data").textContent);
+  function shuffle(a, s) { for (var i = a.length - 1; i > 0; i--) { s = Math.imul(s ^ (s >>> 15), 2246822507) >>> 0; var j = s % (i + 1); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  document.querySelectorAll("details.q").forEach(function (det, k) {
+    var list = MC[k]; if (!list) return;
+    var box = document.createElement("div"); box.className = "mc";
+    var fb = document.createElement("div"); fb.className = "fb";
+    var opts = list.map(function (t, i) { return { t: t, ok: i === 0 }; });
+    shuffle(opts, (k + 1) * 2654435761 >>> 0).forEach(function (o) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = o.t;
+      b.addEventListener("click", function () {
+        if (o.ok) {
+          b.classList.add("ok"); fb.className = "fb ok"; fb.textContent = "Certo. A explicação completa abriu-se acima.";
+          box.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+          det.open = true;
+        } else {
+          b.classList.add("no"); b.disabled = true; fb.className = "fb no"; fb.textContent = "Ainda não. Pensa no porquê e tenta outra.";
+        }
+      });
+      box.appendChild(b);
+    });
+    box.appendChild(fb);
+    det.insertAdjacentElement("afterend", box);
+  });
+})();
+</script>
+<!-- MC:end -->
 </body>
 </html>
