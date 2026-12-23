@@ -17,3 +17,8 @@ RUN pip install --no-cache-dir --upgrade pip "authlib>=1.9.0" "certifi>=2026.10.
 COPY pyproject.toml /tmp/silver/pyproject.toml
 COPY src /tmp/silver/src
 RUN pip install --no-cache-dir /tmp/silver
+
+# NOTE (2026-12-23): este Dockerfile ainda não usa o uv.lock como o ingest/ e o ot/.
+# A imagem base do Airflow tem as próprias dependências e um lock stripped pode conflitar.
+# Fica como trabalho futuro: fixar as versões de segurança acima ao uv.lock e validar
+# com o smoke test da CI (adicionado em .github/workflows/ci.yml).

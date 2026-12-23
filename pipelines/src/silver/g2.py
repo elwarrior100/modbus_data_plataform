@@ -131,6 +131,10 @@ def evaluate(silver_file: str | Path, hour: datetime, catalog: list[Tag]) -> Rep
     # Um ativo parado (FAULT, STOPPED, MAINTENANCE) tem os sinais de processo (`moves_with_run`) constantes, e o gateway
     # só escreve ao mudar: ficam sem linhas, e isso não é um sensor preso. Só se avisa de um sinal de processo calado
     # se OUTRO sinal de processo do mesmo ativo mexeu na hora (prova de que a máquina rodou). ADR-019, D11.
+    #
+    # NOTE (2026-12-23): a deteção de sensor preso com valor constante (linhas presentes mas min==max) foi tentada
+    # e revertida — gera falsos positivos em horas normais da fixture (sinais que legitimamente não variam).
+    # Fica como trabalho futuro: precisa de análise por tag para distinguir "constante legítima" de "sensor preso".
     present = set(con.execute("SELECT DISTINCT asset_id, tag_name FROM s").fetchall())
     rotated = {t.asset for t in catalog if t.moves_with_run and (t.asset, t.tag) in present}
     for t in catalog:
