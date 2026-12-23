@@ -39,12 +39,15 @@ def test_each_rule_gets_its_status():
     c = FakeClient()
     report = Report("2026-11-21T19", 100, [
         Finding("G2-01", "blocker", 0.75, 0.8, "45 de 60 minutos com dados (75%)", "PUMP-01"),
-        Finding("G2-03", "warn", 0.001, 0.0, "0.1% das linhas fora do intervalo válido")])
+        Finding("G2-03", "warn", 0.001, 0.0, "0.1% das linhas fora do intervalo válido"),
+        Finding("G2-08", "info", 1, 2, "vibration_rms: 60 leituras GOOD todas com o mesmo valor", "MOTOR-01")])
     om.push_g2(c, HOUR, report)
     results = {path.rsplit(".", 1)[-1]: body for _, path, body in c.calls}
     assert set(results) == set(om.G2_RULES)
     assert results["G2-01"]["testCaseStatus"] == "Failed" and "BLOQUEIO" in results["G2-01"]["result"]
     assert results["G2-03"]["testCaseStatus"] == "Failed" and "AVISO" in results["G2-03"]["result"]
+    assert results["G2-08"]["testCaseStatus"] == "Success" and "INFO" in results["G2-08"]["result"]
+    assert "AVISO" not in results["G2-08"]["result"] and "BLOQUEIO" not in results["G2-08"]["result"]
     assert results["G2-02"]["testCaseStatus"] == "Success"
     assert all(b["timestamp"] == int(HOUR.timestamp() * 1000) for b in results.values())
 
@@ -85,3 +88,5 @@ def test_the_lineage_starts_at_opc_ua_one_topic_per_asset_into_bronze():
     assert {e["toEntity"]["id"] for e in from_topics} == {"id:/tables:events"}          # todos para o bronze
     assert {e["lineageDetails"]["pipeline"]["id"] for e in from_topics} == {"id:/pipelines:collector-writer"}
     assert any(e["fromEntity"]["id"] == "id:/tables:events" and e["toEntity"]["id"] == "id:/tables:readings" for e in edges)
+    cases = {b["name"] for m, p, b in c.calls if p == "/dataQuality/testCases"}
+    assert cases == set(om.G2_RULES) and "G2-08" in cases

@@ -126,7 +126,7 @@ Uma tag do lakeFS **não se move**. Então o "isto é o bom" tem de ser outra co
 
 | Opção | O ponteiro | Imposto pela infraestrutura? |
 |---|---|---|
-| **S1 (escolhida)** | um ficheiro `_releases/LATEST_STABLE` no `main` com o nome da tag | **sim**: um hook só aceita a mudança se a tag existir e tiver G3 sem `fail`; cada mudança fica no histórico |
+| **S1 (escolhida)** | um ficheiro `_releases/LATEST_STABLE` no `main` com o nome da tag | **sim**: um hook só aceita a mudança se a tag existir e tiver G3 `pass`/`warn`; cada mudança fica no histórico |
 | S2 | um branch `stable` posto em cima da tag | não: o lakeFS não tem hook para *reset* |
 | S3 | uma linha no Postgres | não, e a verdade ficava fora do lake |
 
@@ -148,7 +148,7 @@ rollback. Uma etiqueta por release (M2) acumularia 365 etiquetas por ano.
 | `run.py` | o dia inteiro: branch → build → G3 → merge → tag → ponteiro | `pipelines/src/gold/` |
 | `gold_daily.py` | a DAG às 02:40 UTC | `pipelines/dags/` |
 | `g3_pre_merge.lua` | recusa gold sem atestação certa e qualquer remoção de `gold/` | `quality/hooks/` |
-| `release_pre_create_tag.lua` | só aceita uma tag `gold-v*` com G3 sem `fail` | `quality/hooks/` |
+| `release_pre_create_tag.lua` | só aceita uma tag `gold-v*` com G3 `pass`/`warn` | `quality/hooks/` |
 | `release_pre_delete_tag.lua` | recusa apagar tags `gold-v*` (no lakeFS uma tag apaga-se!) | `quality/hooks/` |
 | `release_pointer_pre_merge.lua` | só aceita um `LATEST_STABLE` que aponte para uma release válida | `quality/hooks/` |
 | `retention.py` | a silver com mais de 92 dias só sai se o gold desse dia estiver numa release | `pipelines/src/gold/` |

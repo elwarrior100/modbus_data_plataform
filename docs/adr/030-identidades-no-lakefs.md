@@ -14,9 +14,10 @@ por fora do pipeline**, não quem tem a chave.
 - **Remoções:** o G3 recusa qualquer remoção de `gold/`; o G2 só deixa sair silver com a prova de retenção
   `_gates/retention/silver/dt=D.json` (escrita por `gold/retention.py`). Antes, apagar passava sem gate.
 - **Modelos do ML:** novo hook `ml_pre_merge.lua` (na ação `g2`, por causa do bug de concorrência do lakeFS 1.86): um
-  `model.joblib` só entra com o `card.json` que traz o seu checksum do lakeFS; um `APPROVED` só aponta para uma versão
-  que existe e bate com o card; nada em `ml/models/` se apaga. E o `registry.load` confere o **sha256** dos bytes contra
-  o card antes do `joblib.load` (um pickle executa código ao carregar). Provado no lakeFS real local (12 testes).
+  `model.joblib` só entra com o `card.json` que traz o seu checksum do lakeFS e um `model_sha256` com 64 caracteres
+  `0-9a-f`; um `APPROVED` só aponta para uma versão que existe e bate com o card; nada em `ml/models/` se apaga.
+  O hook valida a presença e o formato do SHA-256, mas não recalcula o conteúdo; é o `registry.load` que confere o
+  **sha256** dos bytes contra o card antes do `joblib.load` (um pickle executa código ao carregar).
 - **Limite honesto:** tudo isto protege contra enganos. Quem tem a chave de administrador consegue escrever um card
   novo com o checksum de um modelo malicioso. Só uma identidade por componente fecha isso.
 
@@ -61,9 +62,9 @@ ganhar permissões por caminho.
 - `lake_housekeeping`, tarefa `audit_main` (03:30 UTC): escreve cada achado no log e **falha** se houver algum.
 - Limite honesto: quem tem a chave também consegue pôr a marca certa num commit. A auditoria apanha enganos e
   escritas por fora do pipeline, não um atacante que conheça este ficheiro.
-- **Falta (plataforma):** um alarme OCI quando a tarefa falha. Hoje uma tarefa falhada só se vê no Airflow. Proposta:
-  a tarefa escreve o número de achados numa tabela do Postgres do BI e o `pipeline-freshness` publica-o (o mesmo
-  caminho dos alarmes de 09-12). Espera pelo commit da plataforma, que tem alterações de outra sessão por fechar.
+- **Alarme OCI (plataforma):** a tarefa escreve commits, achados e reinstalações na tabela `lake_audit` do Postgres do BI;
+  o `pipeline-freshness` publica `lake_audit_findings` e `lake_audit_age_hours`, e `terraform/oracle/alarms.tf` alarma
+  achados > 0 ou auditoria com mais de 28 h. As reinstalações ficam no log/tabela, mas **não têm alarme próprio**.
 - Testes: 4 com um histórico falso e 1 contra o lakeFS real (`test_lakefs_integration`, por correr com o cluster).
 
 Fontes: [Access Control Lists](https://docs.lakefs.io/reference/security/access-control-lists.html),

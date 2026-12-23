@@ -21,7 +21,7 @@ def _tag_hook(lake):
         m = json.loads(lake.read(commit, rel.manifest_path(name)))
         assert m["release"] == name
         att = json.loads(lake.read(commit, f"_gates/g3/dt={m['covers']['day']}.json"))
-        assert att["status"] != "fail"
+        assert att["status"] in ("pass", "warn")       # a mesma whitelist fail-closed do hook Lua
         assert {p: t["checksum"] for p, t in m["tables"].items()} == att["files"]
     return check
 

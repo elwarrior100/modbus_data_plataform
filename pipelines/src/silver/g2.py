@@ -18,12 +18,13 @@ OUT_OF_RANGE = (0.0, 0.05)           # máximo aceitável (acima disto: aviso / 
 NOT_GOOD = (0.01, 0.20)
 CLOCK_SKEW = (0.0, 0.50)
 FRESHNESS_MIN = 5                    # minutos antes do fim da hora
+G2_08_MIN_READINGS = 7               # mínimo de leituras GOOD na tag candidata (a prova de movimento não usa este mínimo)
 
 
 @dataclass
 class Finding:
     id: str
-    severity: str                    # "warn" | "blocker"
+    severity: str                    # "info" | "warn" | "blocker"
     value: float
     threshold: float
     detail: str
@@ -132,9 +133,7 @@ def evaluate(silver_file: str | Path, hour: datetime, catalog: list[Tag]) -> Rep
     # só escreve ao mudar: ficam sem linhas, e isso não é um sensor preso. Só se avisa de um sinal de processo calado
     # se OUTRO sinal de processo do mesmo ativo mexeu na hora (prova de que a máquina rodou). ADR-019, D11.
     #
-    # NOTE (2026-12-23): a deteção de sensor preso com valor constante (linhas presentes mas min==max) foi tentada
-    # e revertida — gera falsos positivos em horas normais da fixture (sinais que legitimamente não variam).
-    # Fica como trabalho futuro: precisa de análise por tag para distinguir "constante legítima" de "sensor preso".
+    # Com linhas presentes mas todas com o mesmo valor, a deteção é o G2-08 (info), abaixo.
     present = set(con.execute("SELECT DISTINCT asset_id, tag_name FROM s").fetchall())
     rotated = {t.asset for t in catalog if t.moves_with_run and (t.asset, t.tag) in present}
     for t in catalog:
@@ -145,36 +144,30 @@ def evaluate(silver_file: str | Path, hour: datetime, catalog: list[Tag]) -> Rep
         f.append(Finding("G2-06", "warn", 0, 1, f"{t.tag} não mudou durante a hora (sensor parado?)", t.asset))
 
     # G2-08 sensor preso com valor constante (INFO apenas — não afeta o status do gate).
-    # Deteta o caso que o G2-06 não apanha: tag COM linhas mas todas com o mesmo valor (min==max).
-    # É "info" e não "warn" porque alguns sinais legitimamente não variam numa hora (ex. temperatura
-    # exterior estável); servir de registo para análise, não de alarme. Trabalho futuro: afinar por tag
-    # para distinguir constante legítima de sensor preso e promover a "warn".
-    #
-    # Follow-up re-अvaliação (2026-12-23): "ativo rodou" é calculado por MOVIMENTO REAL (>1 valor
-    # distinto noutro sinal moves_with_run), não por presença — a variável `rotated` do G2-06 usa
-    # presença e não serve aqui (a própria tag constante contar-se-ia como prova).
+    # Deteta o caso que o G2-06 não apanha: tag COM linhas GOOD mas todas com o mesmo valor.
+    # É "info" e não "warn" porque alguns sinais legitimamente não variam numa hora; serve de registo para análise.
+    # A tag candidata precisa de G2_08_MIN_READINGS linhas GOOD. A prova de que o ativo rodou é INDEPENDENTE desse
+    # mínimo: basta OUTRO sinal moves_with_run do mesmo ativo ter >1 valor GOOD distinto (logo, pelo menos 2 linhas).
+    # Linhas BAD/UNCERTAIN e valores NULL não contam nem como candidato nem como prova de movimento.
     distinct_counts = {(r[0], r[1]): (r[2], r[3]) for r in con.execute(
         "SELECT asset_id, tag_name, count(*) AS n, count(DISTINCT value_double) AS nd "
-        "FROM s WHERE value_double IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 6"
+        "FROM s WHERE quality = 'GOOD' AND value_double IS NOT NULL GROUP BY 1, 2"
     ).fetchall()}
-    # ativo "rodou" = existe OUTRO sinal moves_with_run com >1 valor distinto (movimento real)
-    moved_assets = {asset for (asset, tag), (n, nd) in distinct_counts.items()
-                    if nd > 1 and any(t.moves_with_run and t.asset == asset and t.tag == tag
-                                      for t in catalog)}
+    by_key = {(t.asset, t.tag): t for t in catalog}
+    moved_tags = {key for key, (_, nd) in distinct_counts.items()
+                  if nd > 1 and key in by_key and by_key[key].moves_with_run}
     for t in catalog:
         if t.kind != "analog" or not t.moves_with_run or t.asset not in healthy:
             continue
-        # a própria tag candidata não conta como prova de movimento — tem de ser OUTRO sinal
-        others_moved = any((t.asset, other.tag) in distinct_counts
-                           and distinct_counts[(t.asset, other.tag)][1] > 1
-                           and other.tag != t.tag and other.moves_with_run
-                           for other in catalog if other.asset == t.asset)
+        # A própria tag candidata não conta como prova — tem de ser OUTRO sinal do MESMO ativo.
+        others_moved = any((t.asset, other.tag) in moved_tags and other.tag != t.tag
+                           for other in catalog if other.asset == t.asset and other.moves_with_run)
         if not others_moved:
             continue                                   # o ativo esteve parado a hora toda
         key = (t.asset, t.tag)
         if key in distinct_counts:
             n, nd = distinct_counts[key]
-            if nd <= 1:
+            if n >= G2_08_MIN_READINGS and nd <= 1:
                 f.append(Finding("G2-08", "info", nd, 2,
-                                 f"{t.tag}: {n} leituras todas com o mesmo valor (sensor preso?)", t.asset))
+                                 f"{t.tag}: {n} leituras GOOD todas com o mesmo valor (sensor preso?)", t.asset))
     return report

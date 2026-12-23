@@ -5,9 +5,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pytest
 
-pytest.importorskip("sklearn")
-
-from ml import models as m  # noqa: E402
+from ml import models as m
 
 T0 = datetime(2026, 1, 5, tzinfo=timezone.utc)
 H = lambda h: T0 + timedelta(hours=h)  # noqa: E731

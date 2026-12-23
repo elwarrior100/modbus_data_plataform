@@ -213,3 +213,31 @@ def test_the_ml_hook_accepts_the_registry_and_refuses_swapped_models(scratch):
     repo.branch("aprovar").object("ml/models/T1/APPROVED").upload(data="v99\n", mode="w")
     repo.branch("aprovar").commit("aprovar uma versão que não existe")
     assert "sem card.json" in refused(lambda: repo.branch("aprovar").merge_into(repo.branch("main"), message="m"))
+
+
+def test_the_ml_hook_refuses_missing_or_malformed_sha256(scratch):
+    """O hook exige 64 caracteres 0-9a-f; o registry.load continua a ser quem recalcula o digest dos bytes."""
+    from ml import registry
+
+    lake, repo = scratch
+    version = registry.publish(lake, "T1", {"modelo": [1, 2]}, {"sklearn": None})
+    card_path = f"ml/models/T1/{version}/card.json"
+    original = json.loads(lake.read("main", card_path))
+    cases = [
+        ("ausente", None, "não tem model_sha256"),
+        ("nao-hex", "g" * 64, "model_sha256 inválido"),
+        ("curto", "a" * 63, "model_sha256 inválido"),
+        ("upper", "A" * 64, "model_sha256 inválido"),
+        ("nao-texto", 123, "model_sha256 inválido"),
+    ]
+    for name, value, message in cases:
+        branch = f"sha256-{name}"
+        repo.branch(branch).create(source_reference="main")
+        card = dict(original)
+        if value is None:
+            card.pop("model_sha256")
+        else:
+            card["model_sha256"] = value
+        repo.branch(branch).object(card_path).upload(data=json.dumps(card).encode(), mode="w")
+        repo.branch(branch).commit(f"card com sha256 {name}")
+        assert message in refused(lambda branch=branch: repo.branch(branch).merge_into(repo.branch("main"), message="m"))

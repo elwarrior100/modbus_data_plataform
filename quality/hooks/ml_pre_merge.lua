@@ -23,6 +23,17 @@ until not page.pagination.has_more
 
 if #changed == 0 then return end                  -- nada de ML neste merge
 
+local function valid_sha256(value)
+  -- O registry publica hexdigest minúsculo. string.match não existe no runtime Lua do lakeFS; string.sub já é usado
+  -- pelos outros hooks, por isso a validação percorre os 64 caracteres sem depender de bibliotecas adicionais.
+  if type(value) ~= "string" or #value ~= 64 then return false end
+  for i = 1, 64 do
+    local c = string.sub(value, i, i)
+    if not ((c >= "0" and c <= "9") or (c >= "a" and c <= "f")) then return false end
+  end
+  return true
+end
+
 local function check_model(task, version)
   local base = "ml/models/" .. task .. "/" .. version .. "/"
   local status, content = lakefs.get_object(repo, source, base .. "card.json")
@@ -30,11 +41,11 @@ local function check_model(task, version)
   local card = json.unmarshal(content)
   if card.model_checksum == nil then error("ML: o card de " .. task .. " " .. version .. " não tem model_checksum") end
   -- T2.1 (2026-12-23): exigir model_sha256 também — alinha o hook com o registry.py (fail-closed no load).
-  -- O hook não recalcula o SHA-256 (não lê o conteúdo); garante que o card O DECLARA. A verificação
-  -- de correção é do registry.load() em Python, que recalcula e compara antes de joblib.load().
+  -- O hook valida a presença e o formato do SHA-256, mas não o recalcula (não lê o conteúdo do modelo).
+  -- A verificação dos bytes é do registry.load() em Python, que recalcula e compara antes de joblib.load().
   if card.model_sha256 == nil then error("ML: o card de " .. task .. " " .. version .. " não tem model_sha256") end
-  if type(card.model_sha256) ~= "string" or #card.model_sha256 ~= 64 then
-    error("ML: model_sha256 inválido em " .. task .. " " .. version .. " (esperado 64 hex chars)")
+  if not valid_sha256(card.model_sha256) then
+    error("ML: model_sha256 inválido em " .. task .. " " .. version .. " (esperado 64 caracteres 0-9a-f)")
   end
   local stat_status, raw = lakefs.stat_object(repo, source, base .. "model.joblib")
   if stat_status ~= 200 then error("ML: " .. task .. " " .. version .. " sem model.joblib") end

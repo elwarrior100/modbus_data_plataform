@@ -14,7 +14,7 @@ sintética e nas horas reais antes de ficarem definitivos.
 Duas camadas, de propósito:
 - o **G2** (Python, no DAG) decide se a hora está boa e **escreve a prova**;
 - o **hook** (Lua, dentro do lakeFS) **não confia no DAG**: só deixa entrar silver cuja prova existe,
-  não é `fail` e se refere exatamente aos bytes que vão entrar.
+  tem estado `pass` ou `warn` e se refere exatamente aos bytes que vão entrar.
 
 ## 2. As regras do G2 (por partição `dt`/`hour`, por ativo quando indicado)
 
@@ -26,9 +26,13 @@ Duas camadas, de propósito:
 | G2-04 qualidade | % de linhas com `quality != GOOD` | > 1 % | > 20 % |
 | G2-05 frescura | a última linha do ativo está a menos de 5 min do fim da hora | atraso > 5 min | — |
 | G2-06 *stuck* | variável analógica sem nenhuma linha na hora, num ativo com `device_clock` saudável; um sinal de processo (`moves_with_run`) só conta se outro sinal de processo do ativo mexeu na hora | qualquer | — |
-| G2-07 relógio | % de linhas com a flag `clock_skew` | > 0 | > 25 % |
+| G2-07 relógio | % de linhas com a flag `clock_skew` | > 0 | > 50 % |
+| G2-08 *stuck* com linhas | tag analógica `moves_with_run` com ≥ 7 leituras `GOOD` todas no mesmo valor, enquanto **outro** sinal de processo do mesmo ativo tem > 1 valor `GOOD` distinto | — | — |
 
 Severidades: `blocker` bloqueia o merge; `warn` deixa passar e fica registado; `info` só regista.
+O G2-08 emite apenas `info`: não altera o status do gate. As linhas `BAD`/`UNCERTAIN` não contam para o G2-08;
+a prova de movimento não herda o mínimo de 7 leituras da tag candidata. Serve para análise de sensores presos sem
+transformar em alarme sinais que legitimamente podem ficar constantes numa hora.
 Regra para escolher (do plano): se o dado errado chegar ao utilizador final e o levar a decidir
 mal, é `blocker`.
 
@@ -62,7 +66,8 @@ Um ficheiro por partição, no próprio branch, escrito pelo G2 depois do upload
       "partition": "2026-11-07T17",
       "files": { "silver/dt=2026-11-07/hour=17/data.parquet": "<checksum do lakeFS>" },
       "rows": 43848,
-      "rules": [ {"id": "G2-01", "severity": "pass|warn|blocker", "asset": "...", "value": 1.0, "threshold": 0.8, "detail": "..."} ],
+      "rules": [ {"id": "G2-08", "severity": "info", "asset": "MOTOR-01", "value": 1.0, "threshold": 2.0,
+                  "detail": "vibration_rms: 60 leituras GOOD todas com o mesmo valor (sensor preso?)"} ],
       "summary": "texto curto para o humano",
       "bronze_commit": "<ID do commit do lakeFS de onde a silver leu o bronze>"
     }
@@ -83,7 +88,7 @@ ficheiro e o segundo merge teria conflito.
 **`g2_pre_merge`** (evento `pre-merge`, destino `main`): para cada ficheiro `silver/` que o merge
 acrescenta ou altera, exige a atestação dessa partição, no `source_ref` do merge, e verifica:
 1. a atestação existe e é do gate `G2`;
-2. `status` não é `fail`;
+2. `status` é explicitamente `pass` ou `warn` (estado ausente, `fail`, `pending` ou qualquer outro é recusado);
 3. o `checksum` do ficheiro no branch é igual ao atestado (se mudou depois do G2, é recusado).
 Se o merge não toca em `silver/` (por exemplo o bronze do writer), o hook não se aplica.
 
@@ -130,7 +135,7 @@ O mesmo desenho do G2: o **G3** (Python, `pipelines/src/gold/g3.py`) decide e es
 
     gold/<tabela>/dt=D/data.parquet (9 tabelas) ──► G3 (lê o gold E a silver) ──► _gates/g3/dt=D.json ──► commit
                                                                                                           │
-                      main ◄── merge ◄── HOOK g3_pre_merge (atestação, sem fail, checksum de cada ficheiro) ◄─┘
+                      main ◄── merge ◄── HOOK g3_pre_merge (atestação pass/warn, checksum de cada ficheiro) ◄─┘
 
 ### 6.1 As regras
 
@@ -173,18 +178,18 @@ ficheiro gold pertence a uma só atestação e o hook confere-o exatamente como 
 
 | Hook | Evento | Recusa |
 |---|---|---|
-| `g3_pre_merge` | `pre-merge` para o `main` | ficheiro `gold/` sem atestação do dia, com atestação `fail`, ou com checksum diferente do atestado |
-| `release_pre_create_tag` | `pre-create-tag` | tag `gold-v*` sobre um commit sem `_releases/<tag>/manifest.json`, ou cujo dia não tem G3, tem G3 `fail`, ou cujos ficheiros não são os atestados |
+| `g3_pre_merge` | `pre-merge` para o `main` | ficheiro `gold/` sem atestação do dia, com estado diferente de `pass`/`warn`, ou com checksum diferente do atestado |
+| `release_pre_create_tag` | `pre-create-tag` | tag `gold-v*` sobre um commit sem `_releases/<tag>/manifest.json`, cujo dia não tem G3 `pass`/`warn`, ou cujos ficheiros não são os atestados |
 | `release_pre_delete_tag` | `pre-delete-tag` | apagar uma tag `gold-v*` (no lakeFS uma tag apaga-se; sem isto, "imutável" seria só uma promessa) |
 
-**A provar num repositório descartável** antes de instalar (`tests/test_gates_hook_gold.py`, marcado `lakefs`): os
-campos `action.tag_id`/`action.commit_id` dos eventos de tag no lakeFS 1.86, e se o nome da tag aceita `+`.
+A suite `tests/test_gates_hook_gold.py` (marcada `lakefs`) corre num repositório descartável, exerce os eventos de tag
+do lakeFS 1.86 e regista se o nome da tag aceita `+`; não é necessária uma instalação manual para essa verificação.
 
 ## 7. Releases e o `LATEST_STABLE` (ADR-019 D7 e D9; 2026-11-23)
 - **Tag** `gold-vMAJOR.MINOR.PATCH_AAAAMMDDHHmm` (com `_`: um `+` parte o `get_object` dos hooks Lua). O hook
   `release_pre_create_tag` exige, no commit da tag, o manifest `_releases/<tag>/manifest.json` e, para cada dia, a
-  atestação G3 sem `fail` com os mesmos checksums. O `release_pre_delete_tag` recusa apagar uma `gold-v*`.
+  atestação G3 com estado `pass`/`warn` e os mesmos checksums. O `release_pre_delete_tag` recusa apagar uma `gold-v*`.
 - **Ponteiro** `_releases/LATEST_STABLE` (JSON com `release`): só muda por merge, e o hook `release_pointer_pre_merge`
-  (3.º hook da ação `g2`) só aceita uma release que existe, com manifest e G3 sem `fail`. O código só o avança sozinho
+  (3.º hook da ação `g2`) só aceita uma release que existe, com manifest e G3 `pass`/`warn`. O código só o avança sozinho
   com G3 `pass`; com `warn` avança-se à mão (`python -m gold.release point <tag>`). Rollback:
   `python -m gold.release rollback` (para a release aprovada anterior) ou `--to <tag>`.

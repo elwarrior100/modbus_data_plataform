@@ -345,6 +345,9 @@ reprocessar a mesma partição duas vezes não altera contagens; uma falha a mei
 > primeira corrida real: o G2 recusou as horas com buracos de recolha. **Falta:** `comms_gap` injetado de propósito no
 > simulador, OpenMetadata (catálogo, linhagem, owners, histórico dos gates), G3 (depende do gold, Fase 6).
 
+**Atualização (2026-12-23):** o G2 tem 8 regras (G2-08 `info` para valor constante) e os hooks G2/G3/releases exigem
+explicitamente `pass`/`warn`; o texto acima regista o estado da conclusão original da fase.
+
 OpenMetadata no cluster, conectores (PostgreSQL, datalake sobre SeaweedFS/lakeFS, linhagem do
 Airflow), glossário de negócio, *owners* por dataset, test suites de G2/G3, e os *pre-merge
 hooks* do lakeFS a impor o resultado.

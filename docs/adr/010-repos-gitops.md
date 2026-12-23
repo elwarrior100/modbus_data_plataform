@@ -52,6 +52,14 @@ O Argo CD usa um **ApplicationSet**: cada pasta em `projects/` vira uma aplicaç
 3. A tag nova chega ao `gitops` por commit/PR (Argo CD Image Updater ou um passo do CI; manual no início).
 4. O Argo CD de cada cluster vê a mudança e atualiza os pods. Rollback = reverter esse commit.
 
+**Atualização (2026-12-23): build once, scan, tag.** No `main`, a CI faz **uma** build arm64 com SBOM/proveniência e
+publica-a apenas pelo digest imutável. Smoke e Trivy leem esse digest; só depois de passarem é criada a tag `<commit>`,
+com `imagetools create --prefer-index=false` e verificação de que o raw da tag tem exatamente o digest escaneado. Se o
+scan falhar, pode ficar um digest sem tag, mas nada o referencia no GitOps. Nos PRs, a build é local e não há push.
+A alternativa de construir/scannear e depois fazer outra build para publicar foi recusada: não prova que os bytes são os
+mesmos, sobretudo com attestations. Publicar a tag antes do scan também foi recusada. O builder é explicitamente
+`docker-container`, necessário para `push-by-digest`.
+
 ### 4. DAGs de vários projetos num só Airflow
 - Os DAGs **deixam de estar dentro da imagem do Airflow** (hoje estão: cada mudança obriga a reconstruí-la).
 - Cada projeto traz os seus DAGs por **git-sync**, na sua pasta.

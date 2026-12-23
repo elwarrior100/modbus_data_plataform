@@ -7,6 +7,8 @@ disco, por rever (sem commit):** T1 (D8), o gold K3 (`pipelines/src/gold/`), o G
 (OpenMetadata), ADR-015 (retenção e GC), ADR-016 (cópia em pacotes), ADR-018 (precisão do relógio).
 
 **Atualização (09-12):** implementado e em produção: releases diárias na Oracle (rollback medido em 0,33 s, Fase 6).
+**Atualização (2026-12-23):** os hooks G3/releases passaram a exigir explicitamente `pass`/`warn`; as referências a
+“sem `fail`” abaixo descrevem o desenho original, não a whitelist fail-closed atual.
 
 ## 1. Contexto
 

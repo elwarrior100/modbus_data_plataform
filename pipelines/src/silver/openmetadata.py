@@ -5,7 +5,7 @@ O OpenMetadata não tem conector para o lakeFS, por isso somos nós a empurrar:
   dos contratos (docs/bronze-contract.md, docs/silver-contract.md);
 - a linhagem: OPC UA (um tópico por ativo) → (pipeline collector-writer) → bronze.events → (pipeline silver_hourly) →
   silver.readings (o gold acrescenta silver.readings → gold_daily → as 9 tabelas, em gold/openmetadata.py);
-- o G2 como testes de qualidade: um caso de teste por regra (G2-01 … G2-07) na tabela silver, e um resultado por hora.
+- o G2 como testes de qualidade: um caso de teste por regra (G2-01 … G2-08) na tabela silver, e um resultado por hora.
 
 Tudo é "melhor esforço": se o OpenMetadata estiver em baixo, o silver não falha (o gate que impõe é o hook do lakeFS;
 o OpenMetadata só mostra e guarda o histórico). Usa só a biblioteca-padrão (urllib), sem dependências novas.
@@ -37,6 +37,7 @@ G2_RULES = {
     "G2-05": "frescura: a última linha chegou perto do fim da hora, por ativo",
     "G2-06": "sensor parado: variável analógica sem mudanças durante a hora",
     "G2-07": "relógio: linhas com o relógio do dispositivo desalinhado",
+    "G2-08": "sensor preso: tag de processo com leituras GOOD constantes enquanto outro sinal do ativo se move",
 }
 
 BRONZE_COLUMNS = [
@@ -170,7 +171,7 @@ def ensure_source(c: Client, bronze_id: str) -> None:
 
 
 def push_g2(c: Client, hour: datetime, report) -> None:
-    """Um resultado por regra do G2 para esta hora. pass → Success; aviso ou bloqueio → Failed (o texto diz qual).
+    """Um resultado por regra do G2 para esta hora. Sem achados ou só `info` → Success; `warn`/`blocker` → Failed.
 
     Repetir uma hora (um "clear" no Airflow, ou mudar o minuto da DAG) volta a enviar o resultado com o mesmo instante:
     o OpenMetadata recusa o POST com 409 ("already exists"). Nesse caso atualiza-se esse resultado (PATCH), para o
@@ -182,10 +183,17 @@ def push_g2(c: Client, hour: datetime, report) -> None:
         by_rule.setdefault(f.id, []).append(f)
     for rule in G2_RULES:
         found = by_rule.get(rule, [])
-        blocker = any(f.severity == "blocker" for f in found)
-        status = "Failed" if found else "Success"
-        text = ("BLOQUEIO (o merge é recusado): " if blocker else "AVISO (não bloqueia): " if found else "ok") + \
-               "; ".join(f"{(f.asset + ' ') if f.asset else ''}{f.detail}" for f in found)
+        severities = {f.severity for f in found}
+        blocker = "blocker" in severities
+        info_only = bool(found) and severities == {"info"}
+        # O OpenMetadata não tem um estado "info": uma observação que não afeta o gate fica Success, com o texto INFO.
+        # Qualquer outra severidade (incluindo uma inválida) fica Failed, em vez de ser aceite sem registo.
+        status = "Success" if not found or info_only else "Failed"
+        prefix = ("BLOQUEIO (o merge é recusado): " if blocker else
+                  "AVISO (não bloqueia): " if "warn" in severities else
+                  "INFO (só registo; não afeta o status): " if info_only else
+                  "SEVERIDADE INVÁLIDA: " if found else "ok")
+        text = prefix + "; ".join(f"{(f.asset + ' ') if f.asset else ''}{f.detail}" for f in found)
         fqn = urllib.parse.quote(f"{SILVER}.{rule}", safe="")
         result = {"timestamp": ts, "testCaseStatus": status, "result": f"{report.partition}: {text}"[:900],
                   "testResultValue": [{"name": "achados", "value": str(len(found))}]}

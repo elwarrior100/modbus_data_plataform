@@ -153,77 +153,133 @@ def test_same_instant_and_same_server_time_with_two_values_is_still_a_warning(we
 
 # ─── G2-08: sensor preso com valor constante (info aditivo, 2026-12-23) ────────────────────────────────
 
-def _g208_silver(tmp_path, constant_tag, constant_value, other_varies=True, minutes=60):
-    """Cria silver sintético: `constant_tag` com valor fixo; TODAS as outras tags moves_with_run
-    variam com o minuto (se other_varies) para provar que o ativo rodou. 60 min GOOD → healthy."""
-    import duckdb
+G2_08_HOUR = datetime.fromisoformat("2026-11-07T03:00:00+00:00")
+MOTOR_VIBRATION = ("MOTOR-01", "vibration_rms")
+MOTOR_SPEED = ("MOTOR-01", "speed_rpm")
+MOTOR_WINDING = ("MOTOR-01", "winding_temp")
+PUMP_FLOW = ("PUMP-01", "flow_rate")
+
+
+def _g208_series(asset, tag, values, quality="GOOD"):
+    """Amostras `(asset, tag, minuto, valor, qualidade)`, uma por minuto consecutivo."""
+    return [(asset, tag, minute, float(value), quality) for minute, value in enumerate(values)]
+
+
+def _g208_report(tmp_path, samples, tags):
+    """Escreve uma silver mínima e avalia só as tags pedidas, para isolar o G2-08 de outros findings."""
+    from datetime import timedelta, timezone
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    start = datetime(2026, 11, 7, 3, tzinfo=timezone.utc)
+    rows = []
+    for i, (asset, tag, minute, value, quality) in enumerate(samples):
+        ts = start + timedelta(minutes=minute)
+        rows.append({"asset_id": asset, "tag_name": tag, "quality": quality, "dq_flags": [],
+                     "ingest_ts": ts, "ts_utc": ts, "server_ts": ts, "value_double": value,
+                     "value_bool": None, "value_str": None,
+                     "bronze_event_id": f"{asset}/{tag}/{minute}/{quality}/{i}"})
+    schema = pa.schema([
+        ("asset_id", pa.string()), ("tag_name", pa.string()), ("quality", pa.string()),
+        ("dq_flags", pa.list_(pa.string())),
+        ("ingest_ts", pa.timestamp("us", tz="UTC")), ("ts_utc", pa.timestamp("us", tz="UTC")),
+        ("server_ts", pa.timestamp("us", tz="UTC")), ("value_double", pa.float64()),
+        ("value_bool", pa.bool_()), ("value_str", pa.string()), ("bronze_event_id", pa.string()),
+    ])
     silver = tmp_path / "s.parquet"
-    # speed_rpm, current, power_kw, torque, vibration_rms são moves_with_run=True no MOTOR-01.
-    # A tag alvo fica constante; as OUTRAS moves_with_run variam (prova de movimento).
-    other = "1000 + m * 7" if other_varies else "1000"
-    duckdb.sql(f"""COPY (
-        SELECT 'MOTOR-01' AS asset_id, tag_name, 'GOOD' AS quality, [] :: VARCHAR[] AS dq_flags,
-               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ingest_ts,
-               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ts_utc,
-               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS server_ts,
-               CASE WHEN tag_name = '{constant_tag}' THEN {constant_value}
-                    ELSE {other} + length(tag_name) END AS value_double,
-               NULL :: BOOLEAN AS value_bool, NULL :: VARCHAR AS value_str,
-               tag_name || m AS bronze_event_id
-        FROM (VALUES ('{constant_tag}'), ('speed_rpm'), ('current'), ('power_kw'), ('state')) v(tag_name),
-             range({minutes}) r(m)
-    ) TO '{silver}' (FORMAT parquet)""")
-    return silver
+    pq.write_table(pa.Table.from_pylist(rows, schema=schema), silver)
+    catalog = [t for t in load_catalog() if (t.asset, t.tag) in tags]
+    assert len(catalog) == len(tags), "a fixture pede uma tag que não existe no catálogo"
+    return evaluate(silver, G2_08_HOUR, catalog)
 
 
-def test_g208_constant_value_while_asset_rotates_is_info(tmp_path):
-    """Tag moves_with_run com >6 linhas todas no mesmo valor, noutro sinal mexeu → G2-08 info."""
-    silver = _g208_silver(tmp_path, "vibration_rms", 5.0, other_varies=True)
-    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
-                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
-    g208 = [f for f in report.findings if f.id == "G2-08" and "vibration_rms" in f.detail]
-    assert len(g208) == 1, f"esperava 1 G2-08 para vibration_rms, obtive: {[(f.id, f.detail) for f in report.findings]}"
-    assert g208[0].severity == "info"                                  # info não afeta o status
-    assert g208[0].asset == "MOTOR-01"
-    # O status global pode ser warn por OUTROS findings (G2-06 de tags em falta no dado sintético);
-    # o que matters é que o G2-08 em si é info e não contribute para fail.
+def _g208_findings(report, tag=None):
+    return [f for f in report.findings if f.id == "G2-08" and (tag is None or f.detail.startswith(f"{tag}:"))]
+
+
+def test_g208_constant_value_while_asset_rotates_is_info_only(tmp_path):
+    """Com apenas as duas tags no catálogo, o único finding é G2-08/info e o status global tem de ser pass."""
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*MOTOR_SPEED, [1000 + m * 7 for m in range(60)]))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    found = _g208_findings(report, "vibration_rms")
+    assert len(found) == 1 and found[0].severity == "info" and found[0].asset == "MOTOR-01"
+    assert [f.id for f in report.findings] == ["G2-08"], report.summary
+    assert report.status == "pass"
+
+
+@pytest.mark.parametrize("minutes,expected", [(6, 0), (7, 1)])
+def test_g208_candidate_reading_boundary(tmp_path, minutes, expected):
+    """A tag candidata precisa de 7 linhas GOOD; 6 não chegam, mesmo com outro sinal a mover-se."""
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * minutes)
+               + _g208_series(*MOTOR_SPEED, [1000 + m * 7 for m in range(60)]))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    assert len(_g208_findings(report, "vibration_rms")) == expected
+
+
+@pytest.mark.parametrize("proof_values,expected", [([1000], 0), ([1000, 1007], 1)])
+def test_g208_proof_of_movement_does_not_inherit_candidate_minimum(tmp_path, proof_values, expected):
+    """A prova precisa de >1 valor distinto, não de 7 linhas: 2 leituras GOOD já provam movimento."""
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*MOTOR_SPEED, proof_values))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    assert len(_g208_findings(report, "vibration_rms")) == expected
+
+
+def test_g208_candidate_as_the_only_signal_does_not_prove_itself_moved(tmp_path):
+    samples = _g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION})
+    assert not _g208_findings(report)
 
 
 def test_g208_asset_stopped_all_hour_does_not_fire(tmp_path):
-    """Ativo parado (nenhum sinal moves_with_run varia) → G2-08 NÃO dispara."""
-    silver = _g208_silver(tmp_path, "vibration_rms", 5.0, other_varies=False)
-    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
-                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
-    assert not any(f.id == "G2-08" for f in report.findings), \
-        f"G2-08 não deve disparar com ativo parado: {[f.id for f in report.findings]}"
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*MOTOR_SPEED, [0.0] * 60))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    assert not _g208_findings(report)
 
 
-def test_g208_non_moves_with_run_tag_does_not_fire(tmp_path):
-    """Tag que NÃO é moves_with_run (winding_temp) com valor constante → G2-08 NÃO dispara."""
-    silver = _g208_silver(tmp_path, "winding_temp", 65.0, other_varies=True)
-    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
-                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
-    assert not any(f.id == "G2-08" and "winding_temp" in f.detail for f in report.findings), \
-        "G2-08 só se aplica a tags moves_with_run"
+def test_g208_non_moves_with_run_candidate_does_not_fire(tmp_path):
+    samples = (_g208_series(*MOTOR_WINDING, [65.0] * 60)
+               + _g208_series(*MOTOR_SPEED, [1000 + m * 7 for m in range(60)]))
+    report = _g208_report(tmp_path, samples, {MOTOR_WINDING, MOTOR_SPEED})
+    assert not _g208_findings(report, "winding_temp")
 
 
-def test_g208_varying_value_does_not_fire(tmp_path):
-    """Tag moves_with_run com valores VARIADOS → G2-08 NÃO dispara (sensor saudável)."""
-    import duckdb
-    silver = tmp_path / "s.parquet"
-    # TODAS as tags moves_with_run variam — nenhum sensor preso
-    duckdb.sql(f"""COPY (
-        SELECT 'MOTOR-01' AS asset_id, tag_name, 'GOOD' AS quality, [] :: VARCHAR[] AS dq_flags,
-               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ingest_ts,
-               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ts_utc,
-               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS server_ts,
-               1000 + m * 7 + length(tag_name) AS value_double,
-               NULL :: BOOLEAN AS value_bool, NULL :: VARCHAR AS value_str,
-               tag_name || m AS bronze_event_id
-        FROM (VALUES ('vibration_rms'), ('speed_rpm'), ('current'), ('power_kw'), ('state')) v(tag_name),
-             range(60) r(m)
-    ) TO '{silver}' (FORMAT parquet)""")
-    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
-                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
-    assert not any(f.id == "G2-08" for f in report.findings), \
-        "G2-08 não deve disparar com valores variados (sensor saudável)"
+def test_g208_movement_only_in_a_non_process_tag_does_not_count_as_proof(tmp_path):
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*MOTOR_WINDING, [65.0 + m * 0.1 for m in range(60)]))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_WINDING})
+    assert not _g208_findings(report)
+
+
+def test_g208_movement_in_another_asset_does_not_count_as_proof(tmp_path):
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*PUMP_FLOW, [100 + m * 3 for m in range(60)]))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, PUMP_FLOW})
+    assert not _g208_findings(report)
+
+
+def test_g208_varying_candidate_does_not_fire(tmp_path):
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0 + m * 0.1 for m in range(60)])
+               + _g208_series(*MOTOR_SPEED, [1000 + m * 7 for m in range(60)]))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    assert not _g208_findings(report)
+
+
+@pytest.mark.parametrize("quality", ["BAD", "UNCERTAIN"])
+def test_g208_non_good_variation_does_not_hide_a_constant_good_candidate(tmp_path, quality):
+    """Variação em linhas BAD/UNCERTAIN é ignorada: as 60 linhas GOOD continuam constantes."""
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*MOTOR_SPEED, [1000 + m * 7 for m in range(60)])
+               + _g208_series(*MOTOR_VIBRATION, [999.0, 888.0], quality=quality))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    assert len(_g208_findings(report, "vibration_rms")) == 1
+
+
+def test_g208_non_good_variation_does_not_count_as_proof_of_movement(tmp_path):
+    samples = (_g208_series(*MOTOR_VIBRATION, [5.0] * 60)
+               + _g208_series(*MOTOR_SPEED, [1000, 1007], quality="BAD"))
+    report = _g208_report(tmp_path, samples, {MOTOR_VIBRATION, MOTOR_SPEED})
+    assert not _g208_findings(report)
