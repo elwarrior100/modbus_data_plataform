@@ -149,14 +149,28 @@ def evaluate(silver_file: str | Path, hour: datetime, catalog: list[Tag]) -> Rep
     # É "info" e não "warn" porque alguns sinais legitimamente não variam numa hora (ex. temperatura
     # exterior estável); servir de registo para análise, não de alarme. Trabalho futuro: afinar por tag
     # para distinguir constante legítima de sensor preso e promover a "warn".
-    # Só considera tags moves_with_run em ativos que rodaram (outro sinal mexeu) com >6 linhas.
+    #
+    # Follow-up re-अvaliação (2026-12-23): "ativo rodou" é calculado por MOVIMENTO REAL (>1 valor
+    # distinto noutro sinal moves_with_run), não por presença — a variável `rotated` do G2-06 usa
+    # presença e não serve aqui (a própria tag constante contar-se-ia como prova).
     distinct_counts = {(r[0], r[1]): (r[2], r[3]) for r in con.execute(
         "SELECT asset_id, tag_name, count(*) AS n, count(DISTINCT value_double) AS nd "
         "FROM s WHERE value_double IS NOT NULL GROUP BY 1, 2 HAVING count(*) > 6"
     ).fetchall()}
+    # ativo "rodou" = existe OUTRO sinal moves_with_run com >1 valor distinto (movimento real)
+    moved_assets = {asset for (asset, tag), (n, nd) in distinct_counts.items()
+                    if nd > 1 and any(t.moves_with_run and t.asset == asset and t.tag == tag
+                                      for t in catalog)}
     for t in catalog:
-        if t.kind != "analog" or not t.moves_with_run or t.asset not in healthy or t.asset not in rotated:
+        if t.kind != "analog" or not t.moves_with_run or t.asset not in healthy:
             continue
+        # a própria tag candidata não conta como prova de movimento — tem de ser OUTRO sinal
+        others_moved = any((t.asset, other.tag) in distinct_counts
+                           and distinct_counts[(t.asset, other.tag)][1] > 1
+                           and other.tag != t.tag and other.moves_with_run
+                           for other in catalog if other.asset == t.asset)
+        if not others_moved:
+            continue                                   # o ativo esteve parado a hora toda
         key = (t.asset, t.tag)
         if key in distinct_counts:
             n, nd = distinct_counts[key]

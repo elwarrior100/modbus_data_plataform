@@ -149,3 +149,81 @@ def test_same_instant_and_same_server_time_with_two_values_is_still_a_warning(we
         _with_extra_row(silver, 0)                                        # a MESMA leitura com dois valores
         report = evaluate(silver, datetime.fromisoformat("2026-11-01T05:00:00+00:00"), load_catalog())
         assert ("G2-02", "warn", None) in rules(report)
+
+
+# ─── G2-08: sensor preso com valor constante (info aditivo, 2026-12-23) ────────────────────────────────
+
+def _g208_silver(tmp_path, constant_tag, constant_value, other_varies=True, minutes=60):
+    """Cria silver sintético: `constant_tag` com valor fixo; TODAS as outras tags moves_with_run
+    variam com o minuto (se other_varies) para provar que o ativo rodou. 60 min GOOD → healthy."""
+    import duckdb
+    silver = tmp_path / "s.parquet"
+    # speed_rpm, current, power_kw, torque, vibration_rms são moves_with_run=True no MOTOR-01.
+    # A tag alvo fica constante; as OUTRAS moves_with_run variam (prova de movimento).
+    other = "1000 + m * 7" if other_varies else "1000"
+    duckdb.sql(f"""COPY (
+        SELECT 'MOTOR-01' AS asset_id, tag_name, 'GOOD' AS quality, [] :: VARCHAR[] AS dq_flags,
+               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ingest_ts,
+               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ts_utc,
+               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS server_ts,
+               CASE WHEN tag_name = '{constant_tag}' THEN {constant_value}
+                    ELSE {other} + length(tag_name) END AS value_double,
+               NULL :: BOOLEAN AS value_bool, NULL :: VARCHAR AS value_str,
+               tag_name || m AS bronze_event_id
+        FROM (VALUES ('{constant_tag}'), ('speed_rpm'), ('current'), ('power_kw'), ('state')) v(tag_name),
+             range({minutes}) r(m)
+    ) TO '{silver}' (FORMAT parquet)""")
+    return silver
+
+
+def test_g208_constant_value_while_asset_rotates_is_info(tmp_path):
+    """Tag moves_with_run com >6 linhas todas no mesmo valor, noutro sinal mexeu → G2-08 info."""
+    silver = _g208_silver(tmp_path, "vibration_rms", 5.0, other_varies=True)
+    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
+                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
+    g208 = [f for f in report.findings if f.id == "G2-08" and "vibration_rms" in f.detail]
+    assert len(g208) == 1, f"esperava 1 G2-08 para vibration_rms, obtive: {[(f.id, f.detail) for f in report.findings]}"
+    assert g208[0].severity == "info"                                  # info não afeta o status
+    assert g208[0].asset == "MOTOR-01"
+    # O status global pode ser warn por OUTROS findings (G2-06 de tags em falta no dado sintético);
+    # o que matters é que o G2-08 em si é info e não contribute para fail.
+
+
+def test_g208_asset_stopped_all_hour_does_not_fire(tmp_path):
+    """Ativo parado (nenhum sinal moves_with_run varia) → G2-08 NÃO dispara."""
+    silver = _g208_silver(tmp_path, "vibration_rms", 5.0, other_varies=False)
+    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
+                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
+    assert not any(f.id == "G2-08" for f in report.findings), \
+        f"G2-08 não deve disparar com ativo parado: {[f.id for f in report.findings]}"
+
+
+def test_g208_non_moves_with_run_tag_does_not_fire(tmp_path):
+    """Tag que NÃO é moves_with_run (winding_temp) com valor constante → G2-08 NÃO dispara."""
+    silver = _g208_silver(tmp_path, "winding_temp", 65.0, other_varies=True)
+    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
+                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
+    assert not any(f.id == "G2-08" and "winding_temp" in f.detail for f in report.findings), \
+        "G2-08 só se aplica a tags moves_with_run"
+
+
+def test_g208_varying_value_does_not_fire(tmp_path):
+    """Tag moves_with_run com valores VARIADOS → G2-08 NÃO dispara (sensor saudável)."""
+    import duckdb
+    silver = tmp_path / "s.parquet"
+    # TODAS as tags moves_with_run variam — nenhum sensor preso
+    duckdb.sql(f"""COPY (
+        SELECT 'MOTOR-01' AS asset_id, tag_name, 'GOOD' AS quality, [] :: VARCHAR[] AS dq_flags,
+               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ingest_ts,
+               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS ts_utc,
+               TIMESTAMPTZ '2026-11-07 03:00:00+00' + INTERVAL (m) MINUTE AS server_ts,
+               1000 + m * 7 + length(tag_name) AS value_double,
+               NULL :: BOOLEAN AS value_bool, NULL :: VARCHAR AS value_str,
+               tag_name || m AS bronze_event_id
+        FROM (VALUES ('vibration_rms'), ('speed_rpm'), ('current'), ('power_kw'), ('state')) v(tag_name),
+             range(60) r(m)
+    ) TO '{silver}' (FORMAT parquet)""")
+    report = evaluate(silver, datetime.fromisoformat("2026-11-07T03:00:00+00:00"),
+                      [t for t in load_catalog() if t.asset == "MOTOR-01"])
+    assert not any(f.id == "G2-08" for f in report.findings), \
+        "G2-08 não deve disparar com valores variados (sensor saudável)"
