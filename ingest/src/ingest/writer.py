@@ -73,21 +73,16 @@ class Writer:
 
     def run_once(self) -> list[tuple[str, str]]:
         """Retoma os lotes por acabar e forma e escreve os novos que já estejam prontos.
-        Cada lote é processado isoladamente: uma exceção num lote não bloqueia os seguintes
-        (antes: a list comprehension abortava e o lote problemático bloqueava tudo no run_forever)."""
-        done: list[tuple[str, str]] = []
-        for b in self.spool.unfinished():
-            try:
-                done.append((b.batch_id, self.process(b)))
-            except Exception:
-                log.exception("lote %s falhou a processar; fica para a próxima ronda", b.batch_id)
-                done.append((b.batch_id, "error"))
+
+        NOTE (2026-12-23): a izolação de exceções por lote foi tentada e revertida.
+        Os testes de crash/recovery (test_killing_the_writer_at_every_step) dependem de as
+        exceções se propagarem para simular o writer a morrer e reiniciar. O problema real
+        (um lote com dados deterministicamente inválidos, ex. status_code=-1 que falha a
+        conversão pyarrow, bloquear todos os seguintes) precisa de distinguir erros de dados
+        de crashes de infraestrutura — trabalho futuro."""
+        done = [(b.batch_id, self.process(b)) for b in self.spool.unfinished()]
         while batch := self.spool.assign_batch(self.max_rows, self.max_age_s, self.now()):
-            try:
-                done.append((batch.batch_id, self.process(batch)))
-            except Exception:
-                log.exception("lote %s falhou a processar; fica para a próxima ronda", batch.batch_id)
-                done.append((batch.batch_id, "error"))
+            done.append((batch.batch_id, self.process(batch)))
         return done
 
     def run_forever(self, interval_s: float = 10.0) -> None:
