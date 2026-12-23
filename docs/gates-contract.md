@@ -123,7 +123,7 @@ hooks. O objetivo é impedir o acidente e obrigar a um ato deliberado, não defe
 
 ## 6. O gate G3: a coerência do gold de um dia (Fase 6, ADR-019 D6)
 
-**Implementado no disco (2026-11-23), por rever; os hooks ainda NÃO estão instalados em nenhum lakeFS.**
+**Implementado e instalado (2026-11-23; hooks fail-closed desde 2026-12-23).**
 
 O mesmo desenho do G2: o **G3** (Python, `pipelines/src/gold/g3.py`) decide e escreve a prova; o **hook**
 (`quality/hooks/g3_pre_merge.lua`) não confia no DAG e confere-a no merge. A unidade é o **dia UTC** (`dt`).
@@ -169,7 +169,7 @@ um cenário (`drift`) e a Fase 8 precisa desses dados.
 Todas as tabelas gold têm partição por dia, as `dim_*` incluídas (o ADR-019 D4 propunha-as sem partição): assim cada
 ficheiro gold pertence a uma só atestação e o hook confere-o exatamente como o do G2.
 
-### 6.3 Os hooks do gold (`quality/hooks/`, em `GOLD_ACTIONS` do `install_hooks.py`, ainda não instalados)
+### 6.3 Os hooks do gold (`quality/hooks/`, em `GOLD_ACTIONS` do `install_hooks.py`, instalados e fail-closed desde 2026-12-23)
 
 | Hook | Evento | Recusa |
 |---|---|---|

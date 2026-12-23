@@ -577,9 +577,10 @@ O registo do dia a dia (o que se fez, medições, incidentes) está em [`docs/di
 objetivos, as fases e os seus DoD. O estado de cada fase está no seu cabeçalho (secção 8) e o de cada decisão no
 [índice dos ADRs](adr/README.md).
 
-A seguir (atualizado a 20-12):
+A seguir (atualizado a 23-12):
 1. **Esperas:** validação do ML ao vivo até ~05-01-2027 (fecha a Fase 8); antes disso, `python -m ml.registry seal` na
-   Oracle (Stéphane) e depois `ML_REQUIRE_SHA256=1`.
+   Oracle (Stéphane). O sha256 já é obrigatório por omissão desde 23-12 (fail-closed); `ML_ALLOW_UNSEALED=1` é a
+   escape hatch temporária de migração — remover depois do seal.
 2. **Com data marcada (operação, não fases):** rotação do repositório lakeFS a 1-1-2027 (ADR-021; tudo preparado e
    ensaiado); `delete-old industrial-lake` a partir de ~31-01-2027 (30 dias depois, o script recusa antes);
    `SILVER_APPLY` ~fevereiro de 2027 (ADR-019: a silver só começa a sair aos 92 dias, ~23-02; ligar depois de rever o

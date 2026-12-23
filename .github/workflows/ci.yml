@@ -30,10 +30,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - name: install socat (RS-232 virtual serial pairs for ot tests)
-        run: sudo apt-get install -y socat
+        run: sudo apt-get update && sudo apt-get install -y socat
       - name: pytest
         working-directory: ${{ matrix.project }}
+        shell: bash
         run: |
+          set -o pipefail
           uv run pytest -q -rs 2>&1 | tee "$RUNNER_TEMP/pytest.log"
           # RS-232 tests must not skip: socat is installed above
           if grep -E "^SKIPPED .*(socat|RS-232)" "$RUNNER_TEMP/pytest.log"; then

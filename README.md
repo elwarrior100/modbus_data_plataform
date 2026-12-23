@@ -12,7 +12,7 @@ para o negócio é uma *release* do gold com tag e manifest, com rollback em men
 Os hooks protegem contra enganos e escritas por fora do pipeline, não contra quem tem a chave de administrador do
 lakeFS, que hoje todos os componentes usam ([ADR-030](docs/adr/030-identidades-no-lakefs.md), por decidir).
 
-## Estado (2026-12-10)
+## Estado (2026-12-23)
 
 | Fase | O quê | Estado |
 |---|---|---|
@@ -24,7 +24,7 @@ lakeFS, que hoje todos os componentes usam ([ADR-030](docs/adr/030-identidades-n
 | 7 | Grafana *live* (p95 2,1 s na Oracle), dashboard de qualidade, Superset executivo (respondido sem SQL) | 🟡 falta a semana de memória (até 12-12) |
 | 8 | ML de séries temporais: T1 avaria em 6 h, T2 temperatura, T4 desgaste (batem o baseline); validação ao vivo | 🟡 ~1 mês a correr |
 | 9 | Hardening: backups, ensaios de restauro, reconstrução de raiz em 1 h 37 min (≤ 2 h, ensaiada no cluster local), este README | ✅ software e dados; ⬜ VM da Oracle nova não ensaiada (sairia do grátis), sem Loki |
-| 10 | Interface própria (em vez do Grafana), no repositório `industrial-ui` (ADR-029) | 🟡 em curso: esqueleto e modo de demonstração; ainda não implantada |
+| 10 | Interface própria (em vez do Grafana), no repositório `industrial-ui` (ADR-029) | ✅ concluída a 20-12: DoD medido na Oracle (p95 3,29 s, 57 MiB, 0 diferenças vs Superset) |
 
 O plano completo, com o *Definition of Done* de cada fase, está em [docs/PLAN.md](docs/PLAN.md); cada escolha
 técnica com alternativas reais tem um ADR em [docs/adr/](docs/adr/).
