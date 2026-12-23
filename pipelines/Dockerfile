@@ -11,7 +11,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/python/bin/python3 -m pip install --no-cache-dir --upgrade pip   # the system pip vendors an old certifi
 USER airflow
+# Security upgrades (Trivy CRITICAL findings):
+# - authlib/certifi/uv: vulnerable versions in the base image
+# - apache-airflow-providers-ssh/sftp >= 7.0.0: CVE-2026-94134 (host-key verification disabled by default)
 RUN pip install --no-cache-dir --upgrade pip "authlib>=1.9.0" "certifi>=2026.10.18" "uv>=0.13.4" \
+    "apache-airflow-providers-ssh>=7.0.0" "apache-airflow-providers-sftp>=7.0.0" \
     && rm -rf /home/airflow/.local/share/uv/tools/prek
 
 COPY pyproject.toml /tmp/silver/pyproject.toml
