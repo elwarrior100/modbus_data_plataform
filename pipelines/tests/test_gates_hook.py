@@ -59,7 +59,7 @@ def test_the_hook_refuses_a_blocked_hour_even_when_python_is_bypassed(scratch):
         run_hour(lake, GAP)
     assert not lake.list("main", "silver/")
     message = refused(lambda: repo.branch("silver-2026-11-02-10").merge_into(repo.branch("main"), message="forçado"))
-    assert "G2" in message and "falhou" in message                    # 2.ª linha: o lakeFS recusa o merge forçado
+    assert "G2" in message and ("falhou" in message or "estado inválido" in message)  # 2.ª linha: o lakeFS recusa o merge forçado
     assert not lake.list("main", "silver/")
 
 

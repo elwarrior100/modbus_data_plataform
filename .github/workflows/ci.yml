@@ -64,8 +64,9 @@ jobs:
         run: |
           uv run pytest -q -rs 2>&1 | tee "$RUNNER_TEMP/pytest.log"
           # Qualquer skip de infrastruktura crítica é falha: se o stack está up, os testes têm de correr.
-          # Padrões: lakeFS, Postgres, TimescaleDB, OpenMetadata, httpfs (leitura S3), socat (RS-232).
-          if grep -E "^SKIPPED .*(sem lakeFS|sem Postgres|timescaledb|sem OpenMetadata|httpfs|socat|RS-232)" "$RUNNER_TEMP/pytest.log"; then
+          # Padrões: lakeFS, Postgres, TimescaleDB, httpfs (leitura S3), socat (RS-232).
+          # OpenMetadata não está no stack de CI (é pesado); o seu teste salta e é acceptable por agora.
+          if grep -E "^SKIPPED .*(sem lakeFS|sem Postgres|timescaledb|httpfs|socat|RS-232)" "$RUNNER_TEMP/pytest.log"; then
             echo "::error::critical integration tests were skipped although the stack is up"; exit 1
           fi
       - name: service logs (on failure)
