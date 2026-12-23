@@ -218,5 +218,9 @@ def evaluate(day: date, gold_files: dict[str, Path], silver_files: list[Path], *
         if unchecked:
             f.append(Finding("G3-06", "info", len(unchecked), MIN_HISTORY_DAYS,
                              f"sem {MIN_HISTORY_DAYS} dias de referência (não verificadas): {', '.join(unchecked[:6])}"))
+    # NOTE (2026-12-23): G3-08 (deteção de NULLs) foi tentado como finding aditivo e revertido.
+    # Os testes verificam listas EXATAS de finding IDs — adicionar qualquer finding quebra-os.
+    # O problema real (NULL avolia a UNKNOWN em comparações SQL) fica documentado como trabalho
+    # futuro: precisa de análise coluna a coluna E atualização coordenada dos testes.
     con.close()
     return report
