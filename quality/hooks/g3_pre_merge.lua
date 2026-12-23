@@ -36,7 +36,10 @@ local function attestation_for(path)
     if status ~= 200 then error("G3: " .. path .. " sem atestação (" .. att_path .. ")") end
     local att = json.unmarshal(content)
     if att.gate ~= "G3" then error("G3: atestação inválida em " .. att_path) end
-    if att.status == "fail" then error("G3: o gate falhou em " .. parts[3] .. " (" .. (att.summary or "sem resumo") .. ")") end
+    -- whitelist: só "pass" ou "warn" é aceite. "fail", ausente, "pending", ou qualquer gralha é rejeitado.
+    if att.status ~= "pass" and att.status ~= "warn" then
+      error("G3: estado inválido '" .. tostring(att.status) .. "' em " .. parts[3] .. " (só pass/warn é aceite)")
+    end
     cache[att_path] = att
   end
   return cache[att_path]

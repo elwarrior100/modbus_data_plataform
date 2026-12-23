@@ -34,6 +34,6 @@ local ms, mraw = lakefs.get_object(repo, tag, "_releases/" .. tag .. "/manifest.
 if ms ~= 200 then error("LATEST_STABLE: a release " .. tag .. " não existe ou não tem manifest (" .. ms .. ")") end
 local manifest = json.unmarshal(mraw)
 if manifest.release ~= tag then error("LATEST_STABLE: o manifest de " .. tag .. " diz " .. tostring(manifest.release)) end
-if manifest.gates == nil or manifest.gates.g3 == nil or manifest.gates.g3 == "fail" then
-  error("LATEST_STABLE: " .. tag .. " não tem um G3 aprovado no manifest")
+if manifest.gates == nil or manifest.gates.g3 == nil or (manifest.gates.g3 ~= "pass" and manifest.gates.g3 ~= "warn") then
+  error("LATEST_STABLE: " .. tag .. " não tem um G3 aprovado no manifest (estado: " .. tostring(manifest.gates and manifest.gates.g3) .. ")")
 end

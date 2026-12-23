@@ -57,6 +57,8 @@ wait_for postgres 90 docker exec ci-lake-postgres pg_isready -h 127.0.0.1 -U pos
 # o entrypoint da imagem reinicia o servidor depois do initdb: esperar que aceite mesmo uma consulta
 wait_for postgres 90 docker exec ci-lake-postgres psql -h 127.0.0.1 -U postgres -tAc "select 1"
 docker exec ci-lake-postgres createdb -h 127.0.0.1 -U postgres lakefs
+# TimescaleDB: o caminho live do ingest e os testes que o usam precisam da extensão na base de testes
+docker exec ci-lake-postgres psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE EXTENSION IF NOT EXISTS timescaledb;"
 
 # o bucket "lake", com o `weed shell` dentro do próprio contentor (o master anuncia-se em 127.0.0.1)
 wait_for seaweedfs 120 docker exec ci-lake-seaweedfs wget -q -O /dev/null http://127.0.0.1:8333/

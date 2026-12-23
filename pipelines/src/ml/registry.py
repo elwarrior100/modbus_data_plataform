@@ -71,8 +71,9 @@ def approve(lake, task: str, version: str) -> None:
 def seal(lake, task: str) -> list[str]:
     """Sela as versões publicadas antes de 09-12 (cards sem `model_sha256`): calcula o sha256 dos bytes que estão no
     lakeFS e o checksum do lakeFS, e reescreve o card num branch (um commit, um merge; o hook ml_pre_merge confere que o
-    checksum bate). Devolve as versões seladas. Confia nos bytes de agora (é a 1.ª vez que se registam): correr antes de
-    tornar o sha256 obrigatório (ML_REQUIRE_SHA256=1). Idempotente: uma versão já selada não muda."""
+    checksum bate). Devolve as versões seladas. Confia nos bytes de agora (é a 1.ª vez que se registam): correr o quanto
+    antes — por omissão um card sem sha256 não carrega (só com a escape hatch temporária ML_ALLOW_UNSEALED=1).
+    Idempotente: uma versão já selada não muda."""
     todo = []
     for version in versions(lake, task):
         model_path, card_path = _paths(task, version)
@@ -120,13 +121,15 @@ def load(lake, task: str, ref: str = "main") -> tuple[dict, dict] | None:
     data = lake.read(ref, model_path)
     expected = card.get("model_sha256")
     if expected is None:
-        # modelos publicados antes de 09-12 não têm o sha256: carregam com aviso, salvo com ML_REQUIRE_SHA256=1 (a ligar
-        # depois de `python -m ml.registry seal`; decisão do Stéphane)
-        if os.environ.get("ML_REQUIRE_SHA256") == "1":
-            raise RuntimeError(f"{task} {version} sem model_sha256 no card e ML_REQUIRE_SHA256=1: selar primeiro "
-                               "(python -m ml.registry seal)")
-        print(f"AVISO: {task} {version} sem model_sha256 no card (publicado antes da verificação); "
-              "selar com `python -m ml.registry seal`", file=sys.stderr)
+        # Seguro por omissão: um modelo sem sha256 não se carrega (joblib/pickle pode executar código).
+        # Modelos publicados antes de 09-12 não têm o sha256: selar com `python -m ml.registry seal`.
+        # Escape hatch explícita e temporária para migração: ML_ALLOW_UNSEALED=1 (nunca em produção).
+        if os.environ.get("ML_ALLOW_UNSEALED") == "1":
+            print(f"AVISO: {task} {version} sem model_sha256 — ML_ALLOW_UNSEALED=1 permite carregar; "
+                  "selar com `python -m ml.registry seal` e remover a variável", file=sys.stderr)
+        else:
+            raise RuntimeError(f"{task} {version} sem model_sha256 no card: não se carrega um pickle não verificado. "
+                               "Selar primeiro (python -m ml.registry seal); para migração temporária, ML_ALLOW_UNSEALED=1")
     elif hashlib.sha256(data).hexdigest() != expected:
         raise RuntimeError(f"{task} {version}: o model.joblib não é o que o card descreve (sha256 diferente); "
                            "não se carrega")

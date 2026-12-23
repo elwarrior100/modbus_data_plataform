@@ -33,7 +33,10 @@ for path, info in pairs(manifest.tables) do
     if s ~= 200 then error("release: " .. parts[3] .. " sem atestação G3 no commit (" .. att_path .. ")") end
     local att = json.unmarshal(raw)
     if att.gate ~= "G3" then error("release: atestação inválida em " .. att_path) end
-    if att.status == "fail" then error("release: o G3 falhou em " .. parts[3] .. "; não há release") end
+    -- whitelist: só "pass" ou "warn" é aceite. "fail", ausente, "pending", ou qualquer gralha é rejeitado.
+    if att.status ~= "pass" and att.status ~= "warn" then
+      error("release: estado G3 inválido '" .. tostring(att.status) .. "' em " .. parts[3] .. "; não há release")
+    end
     attestations[att_path] = att
   end
   local expected = attestations[att_path].files and attestations[att_path].files[path]

@@ -36,14 +36,27 @@ def test_a_model_swapped_after_publishing_does_not_load():
         registry.load(lake, "T1")
 
 
-def test_a_legacy_card_without_the_hash_loads_with_a_warning(capsys):
+def test_a_legacy_card_without_the_hash_does_not_load_by_default(capsys):
+    """Seguro por omissão: um pickle sem sha256 não se carrega (pode executar código)."""
     lake, version = published()
     path = f"ml/models/T1/{version}/card.json"
     card = json.loads(lake.read("main", path))
     card.pop("model_sha256")
     lake.upload("main", path, json.dumps(card).encode())
+    with pytest.raises(RuntimeError, match="sem model_sha256"):
+        registry.load(lake, "T1")
+
+
+def test_a_legacy_card_loads_only_with_the_explicit_migration_escape_hatch(monkeypatch, capsys):
+    """ML_ALLOW_UNSEALED=1 é a escape hatch temporária para migração; nunca em produção."""
+    lake, version = published()
+    path = f"ml/models/T1/{version}/card.json"
+    card = json.loads(lake.read("main", path))
+    card.pop("model_sha256")
+    lake.upload("main", path, json.dumps(card).encode())
+    monkeypatch.setenv("ML_ALLOW_UNSEALED", "1")
     assert registry.load(lake, "T1")[0] == {"modelo": [1, 2, 3]}
-    assert "sem model_sha256" in capsys.readouterr().err
+    assert "ML_ALLOW_UNSEALED" in capsys.readouterr().err
 
 
 def test_approved_only_hides_a_missing_file_not_other_lakefs_errors():
@@ -92,9 +105,10 @@ def test_seal_records_the_hashes_of_legacy_cards_once():
     assert set(lake.branches) == {"main"}
 
 
-def test_with_the_hash_required_a_legacy_card_does_not_load(monkeypatch):
+def test_a_legacy_card_without_hash_or_checksum_does_not_load(monkeypatch):
+    """Por omissão (sem ML_ALLOW_UNSEALED), um card legacy não carrega."""
     lake, version = published()
     _legacy(lake, version)
-    monkeypatch.setenv("ML_REQUIRE_SHA256", "1")
-    with pytest.raises(RuntimeError, match="selar"):
+    monkeypatch.delenv("ML_ALLOW_UNSEALED", raising=False)
+    with pytest.raises(RuntimeError, match="[Ss]elar"):
         registry.load(lake, "T1")
